@@ -213,6 +213,137 @@ window.__ModuleLoader__.load({
       return `${API}/file/${encodeURIComponent(personId)}/${String(path).split('/').map(encodeURIComponent).join('/')}`
     }
 
+    // --------------------------------------------------------- report files
+    const REPORT_FILE_LIMIT = 6
+    const REPORT_IMAGE_EXTENSIONS = /\.(png|jpe?g|webp|gif|bmp)$/i
+    const REPORT_TEXT_EXTENSIONS = /\.(txt|md|csv|json)$/i
+
+    /** Classify one picked/dropped report file without trusting the MIME type alone. */
+    function reportFileKind(file) {
+      const name = String((file && file.name) || '')
+      const type = String((file && file.type) || '').toLowerCase()
+      if (type === 'application/pdf' || /\.pdf$/i.test(name)) return 'pdf'
+      if (type.startsWith('image/') || REPORT_IMAGE_EXTENSIONS.test(name)) return 'image'
+      if (type.startsWith('text/') || REPORT_TEXT_EXTENSIONS.test(name)) return 'text'
+      return 'unknown'
+    }
+
+    /** Short badge text for a selected report file. */
+    function reportFileLabel(kind) {
+      return kind === 'pdf' ? 'PDF' : kind === 'image' ? '图片' : kind === 'text' ? '文本' : '文件'
+    }
+
+    /** Human-readable byte size for the selected-file list. */
+    function formatFileSize(bytes) {
+      const size = Number(bytes)
+      if (!Number.isFinite(size) || size <= 0) return ''
+      if (size < 1024) return `${size} B`
+      if (size < 1024 * 1024) return `${(size / 1024).toFixed(size < 10240 ? 1 : 0)} KB`
+      return `${(size / 1024 / 1024).toFixed(1)} MB`
+    }
+
+    /** Whether a drag carries external files (not selected text or an internal DSH drag). */
+    function dragHasFiles(event) {
+      const types = event && event.dataTransfer ? event.dataTransfer.types : undefined
+      if (types === undefined || types === null) return false
+      if (typeof types.includes === 'function') return types.includes('Files')
+      return Array.prototype.indexOf.call(types, 'Files') >= 0
+    }
+
+    /**
+     * Claim external file drags for the report dialog while it is open.
+     *
+     * DSH's page-level attachment intake and full-page drop overlay listen on
+     * document/window for the same drops. Capturing and stopping those file
+     * drags here keeps them with the modal instead of letting the composer
+     * swallow them. Cleanup restores the page-level behaviour when the dialog
+     * closes; text drags never match and keep their native behaviour.
+     */
+    function installReportDropHandlers(targetDocument, targetWindow, onDragState, onFiles) {
+      let depth = 0
+      let active = false
+      const publish = (next) => {
+        if (next === active) return
+        active = next
+        onDragState(next)
+      }
+      const reset = () => {
+        depth = 0
+        publish(false)
+      }
+      const onDragEnter = (event) => {
+        if (!dragHasFiles(event)) return
+        event.preventDefault()
+        event.stopPropagation()
+        depth += 1
+        publish(true)
+      }
+      const onDragOver = (event) => {
+        if (!dragHasFiles(event)) return
+        event.preventDefault()
+        event.stopPropagation()
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+        publish(true)
+      }
+      const onDragLeave = (event) => {
+        if (!dragHasFiles(event)) return
+        event.preventDefault()
+        event.stopPropagation()
+        depth = Math.max(0, depth - 1)
+        if (depth === 0) publish(false)
+      }
+      const onDrop = (event) => {
+        if (!dragHasFiles(event)) return
+        event.preventDefault()
+        event.stopPropagation()
+        reset()
+        onFiles(event.dataTransfer ? event.dataTransfer.files : [])
+      }
+      targetDocument.addEventListener('dragenter', onDragEnter, true)
+      targetDocument.addEventListener('dragover', onDragOver, true)
+      targetDocument.addEventListener('dragleave', onDragLeave, true)
+      targetDocument.addEventListener('drop', onDrop, true)
+      targetWindow.addEventListener('dragend', reset, true)
+      return () => {
+        targetDocument.removeEventListener('dragenter', onDragEnter, true)
+        targetDocument.removeEventListener('dragover', onDragOver, true)
+        targetDocument.removeEventListener('dragleave', onDragLeave, true)
+        targetDocument.removeEventListener('drop', onDrop, true)
+        targetWindow.removeEventListener('dragend', reset, true)
+      }
+    }
+
+    /**
+     * Check one picked/dropped selection before it reaches the upload flow.
+     * The Host accepts one PDF, up to six images, or one text report.
+     */
+    function validateReportFiles(list) {
+      const files = Array.from(list || [])
+      if (files.length === 0) return { files: [], error: '没有收到文件，请重新选择，或把报告文件拖进对话框' }
+      const kinds = files.map(reportFileKind)
+      const unknown = files.filter((_file, index) => kinds[index] === 'unknown').map((file) => file.name || '未命名文件')
+      if (unknown.length > 0) {
+        return { files: [], error: `不支持的文件类型：${unknown.join('、')}。请选择 PDF、报告照片/截图（PNG/JPG/WebP 等），或 .txt/.md/.csv/.json 文本文件` }
+      }
+      if (kinds.includes('pdf')) {
+        if (files.length !== 1) {
+          return { files: [], error: 'PDF 报告一次只能上传 1 个，请不要和其他文件一起选择；多页 PDF 直接上传一个即可' }
+        }
+        return { files, error: '' }
+      }
+      if (kinds.includes('image')) {
+        if (!kinds.every((kind) => kind === 'image')) {
+          return { files: [], error: '照片/截图可以一次选多张，但请不要和文本文件混在一起' }
+        }
+        if (files.length > REPORT_FILE_LIMIT) {
+          return { files: [], error: `一次最多上传 ${REPORT_FILE_LIMIT} 张报告图片，请分成两批识别` }
+        }
+        return { files, error: '' }
+      }
+      if (files.length > 1) return { files: [], error: '文本报告一次只能上传 1 个文件' }
+      return { files, error: '' }
+    }
+
     // ------------------------------------------------------------ components
     function Button(props) {
       const style = Object.assign({}, S.btn(props.kind), props.small ? S.btnSmall : {}, props.disabled ? { opacity: 0.55, cursor: 'default' } : {}, props.style || {})
@@ -230,9 +361,14 @@ window.__ModuleLoader__.load({
         }
         window.addEventListener('keydown', onKey)
         return () => window.removeEventListener('keydown', onKey)
-      }, [])
+      }, [props.onClose])
       return h('div', { style: S.overlay, onMouseDown: (event) => { if (event.target === event.currentTarget) props.onClose?.() } },
-        h('div', { style: Object.assign({}, S.dialog, props.width ? { width: props.width } : {}) },
+        h('div', {
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': typeof props.title === 'string' && props.title.length > 0 ? props.title : undefined,
+          style: Object.assign({}, S.dialog, props.width ? { width: props.width } : {}),
+        },
           h('div', { style: S.dialogHead },
             h('div', { style: S.dialogTitle }, props.title),
             h('button', { type: 'button', style: S.close, onClick: props.onClose, title: '关闭' }, '×')),
@@ -458,61 +594,142 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false)
       const [dragOver, setDragOver] = useState(false)
       const fileInputRef = useRef(null)
-      const onFiles = (list) => setFiles(Array.from(list || []).slice(0, 6))
-      const analyze = async () => {
+      const dropHandlerRef = useRef(() => {})
+      const closedRef = useRef(false)
+
+      // While this dialog is open, claim external file drags for the report
+      // upload. The DSH page also listens for file drops (composer intake and
+      // a full-page overlay), so capturing here keeps a drop inside the modal
+      // from being swallowed there; the dialog's role="dialog" + aria-modal
+      // also tells the page-level handler to leave drops to local handlers.
+      useEffect(() => {
+        closedRef.current = false
+        const cleanup = installReportDropHandlers(document, window, setDragOver, (list) => dropHandlerRef.current(list))
+        return () => {
+          closedRef.current = true
+          cleanup()
+        }
+      }, [])
+
+      async function analyze(selectedFiles) {
+        const picked = Array.isArray(selectedFiles) ? selectedFiles : files
         setBusy(true)
         setError('')
         try {
           const trimmed = text.trim()
-          if (files.length === 0 && trimmed.length < 40) {
+          if (picked.length === 0 && trimmed.length < 40) {
             throw new Error('请选择报告文件，或粘贴至少一段报告文字')
           }
           let draft
-          if (files.length === 0) {
+          if (picked.length === 0) {
             props.onBusy('正在让模型识别报告文字…')
             draft = (await api('report.analyzeText', { personId: props.personId, text: trimmed, ...(date ? { date } : {}) })).draft
-          } else if (files.length === 1 && files[0].type === 'application/pdf') {
+          } else if (picked.length === 1 && reportFileKind(picked[0]) === 'pdf') {
             props.onBusy('正在把 PDF 渲染成页面并识别（可能需要一点时间）…')
-            draft = (await uploadPdf(props.personId, files[0], date)).draft
-          } else if (files.every((file) => file.type.startsWith('image/'))) {
+            draft = (await uploadPdf(props.personId, picked[0], date)).draft
+          } else if (picked.every((file) => reportFileKind(file) === 'image')) {
             props.onBusy('正在让多模态模型识别报告图片…')
             const images = []
-            for (const file of files) images.push(await imageForModel(file))
+            for (const file of picked) {
+              try {
+                images.push(await imageForModel(file))
+              } catch (failure) {
+                throw new Error(`无法读取图片「${file.name || '未命名图片'}」：${failure && failure.message ? failure.message : String(failure)}。请换成 JPG/PNG 截图，或直接粘贴报告文字。`)
+              }
+            }
             draft = (await api('report.analyzeImages', { personId: props.personId, images, ...(date ? { date } : {}) })).draft
-          } else if (files.length === 1 && /\.(txt|md|csv|json)$/i.test(files[0].name)) {
-            const content = await readFileText(files[0])
+          } else if (picked.length === 1 && reportFileKind(picked[0]) === 'text') {
+            const content = await readFileText(picked[0])
             props.onBusy('正在让模型识别报告文字…')
             draft = (await api('report.analyzeText', { personId: props.personId, text: content, ...(date ? { date } : {}) })).draft
           } else {
             throw new Error('一次请选择同一类型的报告：单个 PDF、多张照片，或单个文本文件')
           }
+          if (closedRef.current) return
           props.onDraft(draft)
         } catch (failure) {
-          setError(failure.message || String(failure))
+          setError(failure && failure.message ? failure.message : String(failure))
         } finally {
           setBusy(false)
           props.onBusy('')
         }
       }
-      return h(Modal, { title: '上传体检报告', onClose: props.onClose, width: 720 },
-        h('div', { style: S.muted }, '支持 PDF、报告照片/截图（可多张）、文本文件，或直接粘贴报告文字。上传后由多模态模型识别，识别结果会先给你确认，确认后才写入健康 JSON。'),
+
+      function acceptFiles(list, autoStart) {
+        const checked = validateReportFiles(list)
+        if (checked.error.length > 0) {
+          setError(checked.error)
+          return
+        }
+        setError('')
+        setFiles(checked.files)
+        if (autoStart) void analyze(checked.files)
+      }
+
+      dropHandlerRef.current = (list) => {
+        if (busy) {
+          setError('正在识别上一份报告，请稍候…')
+          return
+        }
+        acceptFiles(list, true)
+      }
+
+      const pickFiles = (event) => {
+        acceptFiles(event.target.files, false)
+        event.target.value = ''
+      }
+
+      const removeFile = (index) => {
+        if (busy) return
+        setError('')
+        setFiles((current) => current.filter((_file, position) => position !== index))
+      }
+
+      const closeDialog = () => {
+        if (busy) props.onBusy('')
+        props.onClose()
+      }
+
+      return h(Modal, { title: '上传体检报告', onClose: closeDialog, width: 720 },
+        h('div', { style: S.muted }, '支持 PDF、报告照片/截图（可多张）、文本文件，或直接粘贴报告文字。也可以把文件拖到本对话框，松开后自动开始识别；识别结果会先给你确认，确认后才写入健康 JSON。'),
         h('div', {
+          role: 'button',
+          tabIndex: busy ? -1 : 0,
+          'aria-disabled': busy ? 'true' : undefined,
           style: {
-            marginTop: 12, border: `1px dashed ${dragOver ? C.brand : C.border2}`, borderRadius: 10, padding: '22px 16px', textAlign: 'center', color: C.sub, cursor: 'pointer',
+            marginTop: 12, border: `1px ${dragOver ? 'solid' : 'dashed'} ${dragOver ? C.brand : C.border2}`, borderRadius: 10, padding: '22px 16px', textAlign: 'center', color: C.sub, cursor: busy ? 'default' : 'pointer',
             background: dragOver ? 'color-mix(in srgb, ' + C.brand + ' 6%, transparent)' : 'transparent',
+            transition: 'border-color 120ms ease, background 120ms ease',
           },
-          onClick: () => fileInputRef.current?.click(),
-          onDragOver: (event) => { event.preventDefault(); setDragOver(true) },
-          onDragLeave: () => setDragOver(false),
-          onDrop: (event) => { event.preventDefault(); setDragOver(false); onFiles(event.dataTransfer.files) },
+          onClick: () => { if (!busy) fileInputRef.current?.click() },
+          onKeyDown: (event) => {
+            if (!busy && (event.key === 'Enter' || event.key === ' ')) {
+              event.preventDefault()
+              fileInputRef.current?.click()
+            }
+          },
         },
-          h('div', null, files.length === 0 ? '点击选择文件，或把文件拖到这里' : files.map((file) => file.name).join('、')),
-          h('div', { style: { fontSize: 11, marginTop: 4 } }, 'PDF 会按页转成图片交给模型；照片会自动压缩。')),
+          h('div', { style: { color: dragOver ? C.brand : C.text, fontWeight: dragOver || files.length > 0 ? 600 : 400 } },
+            dragOver ? '松开鼠标，立即开始识别' : files.length === 0 ? '点击选择文件，或把文件拖到这里' : `已选择 ${files.length} 个文件（点击可更换）`),
+          h('div', { style: { fontSize: 11, marginTop: 4 } }, dragOver ? '把文件拖到对话框任意位置都可以' : 'PDF 会按页转成图片交给模型；照片会自动压缩。')),
         h('input', {
           ref: fileInputRef, type: 'file', multiple: true, style: { display: 'none' },
           accept: '.pdf,image/*,.txt,.md,.csv,.json',
-          onChange: (event) => onFiles(event.target.files),
+          onChange: pickFiles,
         }),
+        files.length > 0 ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 } },
+          files.map((file, index) => h('div', {
+            key: `${file.name || 'file'}-${file.size || 0}-${file.lastModified || 0}-${index}`,
+            style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, padding: '6px 10px', borderRadius: 8, background: C.layer2, border: `1px solid ${C.border}` },
+          },
+            h('span', { style: { flexShrink: 0, padding: '1px 7px', borderRadius: 999, fontSize: 11, background: C.layer, border: `1px solid ${C.border}`, color: C.sub } }, reportFileLabel(reportFileKind(file))),
+            h('span', { title: file.name || '未命名文件', style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: C.text } }, file.name || '未命名文件'),
+            h('span', { style: { flexShrink: 0, color: C.sub, fontSize: 11 } }, formatFileSize(file.size)),
+            h('button', {
+              type: 'button', title: '移除文件', 'aria-label': `移除 ${file.name || '文件'}`, disabled: busy,
+              style: { flexShrink: 0, border: 'none', background: 'transparent', color: busy ? C.idle : C.sub, cursor: busy ? 'default' : 'pointer', fontSize: 16, lineHeight: 1, padding: '0 2px' },
+              onClick: (event) => { event.stopPropagation(); removeFile(index) },
+            }, '×')))) : null,
         h('div', { style: { display: 'flex', alignItems: 'center', gap: 12, marginTop: 12 } },
           h(Field, { label: '体检日期（可选，留空则由模型识别）' }, h(TextInput, { type: 'date', value: date, onChange: setDate }))),
         h(Field, { label: '或者粘贴报告文字' }, h('textarea', {
@@ -523,7 +740,7 @@ window.__ModuleLoader__.load({
         error ? h('div', { style: { color: C.err, fontSize: 12, marginTop: 8, whiteSpace: 'pre-wrap' } }, error) : null,
         h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 } },
           h(Button, { onClick: props.onClose, disabled: busy }, '取消'),
-          h(Button, { kind: 'primary', onClick: analyze, disabled: busy }, busy ? '识别中…' : '开始识别')))
+          h(Button, { kind: 'primary', onClick: () => { void analyze(files) }, disabled: busy }, busy ? '识别中…' : '开始识别')))
     }
 
     function DraftDialog(props) {

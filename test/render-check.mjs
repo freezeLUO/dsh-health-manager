@@ -47,7 +47,7 @@ let definition
 globalThis.window = { __ModuleLoader__: { load: (value) => { definition = value } } }
 const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8').replace(
   "    return {\n      inject: ['slots'],",
-  "    return {\n      __test: { HealthPanel, OverviewTab, HistoryTab, AdviceTab, PersonForm, DailyForm, ReportDialog, DraftDialog, AdviceCard, MemberList, PanelIcon, TrendChart, Modal },\n      inject: ['slots'],",
+  "    return {\n      __test: { HealthPanel, OverviewTab, HistoryTab, AdviceTab, PersonForm, DailyForm, ReportDialog, DraftDialog, AdviceCard, MemberList, PanelIcon, TrendChart, Modal, validateReportFiles, reportFileKind, formatFileSize, dragHasFiles, installReportDropHandlers },\n      inject: ['slots'],",
 )
 new Function(source)()
 const exported = definition.factory((name) => {
@@ -130,6 +130,68 @@ for (const [name, run] of cases) {
   }
   if (failures.length === before) console.log(`  ok  ${name}`)
   else console.log(`FAIL  ${name}`)
+}
+
+const check = (name, ok) => {
+  if (ok) console.log(`  ok  ${name}`)
+  else { failures.push(name); console.log(`FAIL  ${name}`) }
+}
+
+console.log('dialog accessibility and report files')
+const modal = components.Modal({ title: '上传体检报告', onClose: noop, children: null })
+const modalDialog = modal.children[0]
+check('modal role=dialog', modalDialog.props.role === 'dialog')
+check('modal aria-modal=true', modalDialog.props['aria-modal'] === 'true')
+check('modal aria-label', modalDialog.props['aria-label'] === '上传体检报告')
+
+const file = (name, type = '', size = 1024) => ({ name, type, size, lastModified: 1 })
+check('classifies pdf by extension', components.reportFileKind(file('report.PDF')) === 'pdf')
+check('classifies images by mime or extension', components.reportFileKind(file('a.jpg', 'image/jpeg')) === 'image' && components.reportFileKind(file('b.png')) === 'image')
+check('classifies text reports', components.reportFileKind(file('report.md', 'text/markdown')) === 'text' && components.reportFileKind(file('data.csv')) === 'text')
+check('rejects unknown files', components.reportFileKind(file('report.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')) === 'unknown')
+check('one pdf accepted', components.validateReportFiles([file('report.pdf', 'application/pdf')]).error === '')
+check('image batch accepted', components.validateReportFiles([file('a.jpg', 'image/jpeg'), file('b.jpg', 'image/jpeg')]).files.length === 2)
+check('mixed pdf + image rejected', components.validateReportFiles([file('report.pdf', 'application/pdf'), file('a.jpg', 'image/jpeg')]).error.includes('PDF'))
+check('mixed image + text rejected', components.validateReportFiles([file('a.jpg', 'image/jpeg'), file('report.txt', 'text/plain')]).error.includes('混在一起'))
+check('more than six images rejected', components.validateReportFiles(Array.from({ length: 7 }, (_item, index) => file(`a${index}.jpg`, 'image/jpeg'))).error.includes('6'))
+check('multiple text reports rejected', components.validateReportFiles([file('a.txt', 'text/plain'), file('b.txt', 'text/plain')]).error.includes('1 个'))
+check('unsupported file named in error', components.validateReportFiles([file('report.docx')]).error.includes('report.docx'))
+check('empty drop rejected', components.validateReportFiles([]).error.length > 0)
+check('formats byte sizes', components.formatFileSize(512) === '512 B' && components.formatFileSize(2048) === '2.0 KB' && components.formatFileSize(2 * 1024 * 1024) === '2.0 MB')
+check('detects file drags only', components.dragHasFiles({ dataTransfer: { types: ['Files'] } }) === true && components.dragHasFiles({ dataTransfer: { types: ['text/plain'] } }) === false)
+
+console.log('report drop isolation')
+{
+  const listeners = { document: {}, window: {} }
+  const target = (bag) => ({
+    addEventListener: (type, fn, capture) => { bag[type] = fn; check(`capture listener registered for ${type}`, capture === true) },
+    removeEventListener: (type, fn) => { if (bag[type] === fn) delete bag[type]; else failures.push(`listener not removed: ${type}`) },
+  })
+  const dragStates = []
+  const dropped = []
+  const cleanup = components.installReportDropHandlers(target(listeners.document), target(listeners.window), (state) => dragStates.push(state), (list) => dropped.push(list))
+  const makeEvent = (types, files = []) => ({
+    dataTransfer: { types, files, dropEffect: 'none' },
+    prevented: false,
+    stopped: false,
+    preventDefault() { this.prevented = true },
+    stopPropagation() { this.stopped = true },
+  })
+  const textDrag = makeEvent(['text/plain'])
+  listeners.document.dragenter(textDrag)
+  check('text drag left to native behaviour', textDrag.prevented === false && textDrag.stopped === false && dragStates.length === 0)
+  const enter = makeEvent(['Files'])
+  listeners.document.dragenter(enter)
+  check('file dragenter claimed', enter.prevented && enter.stopped && dragStates.at(-1) === true)
+  const over = makeEvent(['Files'])
+  listeners.document.dragover(over)
+  check('file dragover claims copy', over.prevented && over.stopped && over.dataTransfer.dropEffect === 'copy')
+  const drop = makeEvent(['Files'], [file('report.pdf', 'application/pdf')])
+  listeners.document.drop(drop)
+  check('file drop claimed with its files', drop.prevented && drop.stopped && dropped.length === 1 && dropped[0][0].name === 'report.pdf')
+  check('drag state cleared after drop', dragStates.at(-1) === false)
+  cleanup()
+  check('drop listeners removed on close', Object.keys(listeners.document).length === 0 && Object.keys(listeners.window).length === 0)
 }
 if (failures.length > 0) {
   console.log('FAILURES:')
