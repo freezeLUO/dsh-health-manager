@@ -1,18 +1,18 @@
 {
   "name": "dsh-plugin-health-manager",
-  "version": "0.1.1",
-  "description": "DeepSeek Harness plugin: 多成员健康管理（体检报告导入、历史健康数据、日常记录、基于长寿管理框架的 AI 风险与建议）",
+  "version": "0.3.1",
+  "description": "DeepSeek Harness plugin: 多成员健康管理（体检报告导入、长期健康记忆、多模态日常记录、基于长寿管理框架的 AI 建议与可能健康问题提示）",
   "license": "MIT",
   "author": "yanjie098",
   "private": false,
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/yanjie098/dsh-plugin-health-manager.git"
+    "url": "git+https://github.com/freezeLUO/dsh-health-manager.git"
   },
-  "homepage": "https://github.com/yanjie098/dsh-plugin-health-manager#readme",
+  "homepage": "https://github.com/freezeLUO/dsh-health-manager#readme",
   "bugs": {
-    "url": "https://github.com/yanjie098/dsh-plugin-health-manager/issues"
+    "url": "https://github.com/freezeLUO/dsh-health-manager/issues"
   },
   "keywords": [
     "dsh",
@@ -21,9 +21,15 @@
     "health",
     "health-management",
     "longevity",
+    "long-term-memory",
+    "health-memory",
+    "health-risk",
     "体检",
     "健康管理"
   ],
+  "engines": {
+    "dsh": "^0.3.0-rc.5"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -36,6 +42,7 @@
     "host",
     "cordis.patch.yml",
     "locale/*.json",
+    "docs/plans/long-term-health-memory.md",
     "icon.svg",
     "LICENSE",
     "README.md"

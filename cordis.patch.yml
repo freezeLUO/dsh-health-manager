@@ -13,3 +13,17 @@
         requestTimeoutMs: 180000
         # 上传文件大小上限（字节）
         maxUploadBytes: 15728640
+        # 长期健康记忆与「可能的问题」推断
+        memory:
+          enabled: true
+          # 是否后台调用模型生成风险假设；关闭后仍保留本地急症规则与手动记忆
+          inference: true
+          # 留空跟随 Harness 当前默认模型
+          model: ''
+          # 留空跟随 DSH 语音设置（官方 Voice input 的本地 SenseVoice 或云端 provider）
+          sttProvider: ''
+          sttLanguage: 'zh'
+          # 新记录/新体检后合并评估的防抖时间（毫秒）
+          hypothesisDebounceMs: 1500
+          # 最多同时展示的自动风险假设条数
+          maxAutoHypotheses: 5

@@ -6,6 +6,7 @@
  * data sent to it is de-identified: age, sex, height, indicators and trends,
  * never the person's name.
  */
+import { randomUUID } from 'node:crypto'
 import { ageFrom, localDate, localTimestamp } from './store.js'
 import { describeIndicators, formatRange, formatValue, seriesOf } from './indicators.js'
 import { SYSTEMS, frameworkText } from './longevity.js'
@@ -242,7 +243,7 @@ export class HealthAdvisor {
   }
 
   /** Stream one completion and return its concatenated text. */
-  async complete({ system, user, images, maxTokens = 3000, signal }) {
+  async complete({ system, user, images, maxTokens = 3000, signal, sessionId }) {
     const llm = this.getLlm()
     if (llm === undefined) throw new Error('当前 Harness 未提供模型服务')
     const route = await this.resolveModel()
@@ -261,6 +262,10 @@ export class HealthAdvisor {
         messages: [{ role: 'user', content }],
         maxTokens,
         signal: controller.signal,
+        // Some gateway routes (e.g. opencode-go) require a session-routing
+        // header. Agent calls carry one, but background/UI calls need their own
+        // opaque session id rather than failing with MissingSessionID.
+        sessionId: typeof sessionId === 'string' && sessionId.length > 0 ? sessionId : `health-manager:${randomUUID()}`,
       })
       let text = ''
       let failure

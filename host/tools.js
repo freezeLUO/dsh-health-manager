@@ -12,7 +12,7 @@ import { abnormalOf, buildIndicator, seriesOf } from './indicators.js'
 import { SYSTEMS } from './longevity.js'
 
 /** Build one registry-ready tool definition without depending on dsh-tools. */
-function defineTool({ name, description, parameters, execute }) {
+export function defineTool({ name, description, parameters, execute }) {
   return {
     name,
     description,

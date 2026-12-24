@@ -1,9 +1,11 @@
 /**
  * HTTP surface for the health panel. One prefix route on the Harness web server:
  *
- *   POST /health-manager/api              JSON action envelope
- *   POST /health-manager/api/upload       one binary PDF/report upload
- *   GET  /health-manager/api/file/...     archived report download
+ *   POST /health-manager/api                    JSON action envelope
+ *   POST /health-manager/api/upload             one binary PDF/report upload
+ *   GET  /health-manager/api/file/...           archived report download
+ *   POST /health-manager/api/memory/upload      one memory attachment / voice WAV
+ *   GET  /health-manager/api/memory/file/...    archived memory blob download
  *
  * Report recognition is always done by the multimodal model: images are passed
  * through, PDFs are rasterized to page images first. Nothing is written to the
@@ -13,6 +15,8 @@ import { randomUUID } from 'node:crypto'
 import { ageFrom, isDateText, localDate, safeFileName } from './store.js'
 import { buildIndicator } from './indicators.js'
 import { renderPdfPages } from './pdf-images.js'
+import { describeMemoryMaterial } from './memory-ai.js'
+import { CATEGORY_LABELS } from './memory.js'
 
 const JSON_LIMIT = 24 * 1024 * 1024
 const MAX_IMAGES = 6
@@ -134,7 +138,7 @@ function draftRow(row, person) {
  * @param {import('./llm.js').HealthAdvisor} options.advisor
  * @param {() => object} options.config
  */
-export function createApiHandler({ store, advisor, config }) {
+export function createApiHandler({ store, advisor, config, memory, inference, getSpeech, getAttachments }) {
   /** Generate advice for one stored record. */
   const generateAndSave = async (personId, recordId) => {
     const person = await store.getPerson(personId)
@@ -145,6 +149,150 @@ export function createApiHandler({ store, advisor, config }) {
     const advice = await advisor.generateAdvice({ person, record, records })
     await store.saveAdvice(personId, advice)
     return advice
+  }
+
+  /** Build the payload the memory / hypotheses tabs render. */
+  const memoryState = async (personId) => {
+    if (memory === undefined) throw Object.assign(new Error('长期记忆功能未启用'), { statusCode: 500 })
+    const listed = await memory.list(personId, { limit: 300 })
+    const stats = await memory.stats(personId)
+    const state = inference !== undefined
+      ? await inference.getState(personId)
+      : { analysis: { status: 'idle' }, alerts: [], hypotheses: [], summary: '', questions: [] }
+    return {
+      personId,
+      events: listed.events,
+      stats,
+      categories: Object.entries(CATEGORY_LABELS).map(([key, label]) => ({ key, label })),
+      hypotheses: state.hypotheses || [],
+      alerts: state.alerts || [],
+      analysis: state.analysis || { status: 'idle' },
+      summary: state.summary || '',
+      questions: state.questions || [],
+      today: localDate(),
+    }
+  }
+
+  /** Ask the background engine to reconsider this person after a change. */
+  const nudgeInference = async (personId) => {
+    if (inference === undefined) return
+    try { await inference.schedule(personId) } catch {}
+  }
+
+  /** Store one memory attachment and extract readable text from it. */
+  const handleMemoryUpload = async (req, res) => {
+    if (memory === undefined) throw Object.assign(new Error('长期记忆功能未启用'), { statusCode: 500 })
+    const personId = String(req.headers['x-hm-person'] ?? '')
+    if (personId.length === 0) throw Object.assign(new Error('缺少成员参数'), { statusCode: 400 })
+    await memory.requirePerson(personId)
+    const encodedName = String(req.headers['x-hm-filename'] ?? '')
+    let fileName = 'memory-attachment'
+    try { fileName = safeFileName(decodeURIComponent(encodedName)) } catch { fileName = safeFileName(encodedName) }
+    const kindHeader = String(req.headers['x-hm-kind'] ?? 'file').toLowerCase()
+    const declaredMime = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase()
+    const maxBytes = Number(config()?.maxUploadBytes) > 0 ? Number(config().maxUploadBytes) : 15 * 1024 * 1024
+    const buffer = await readBody(req, maxBytes)
+    if (buffer.length === 0) throw Object.assign(new Error('上传的文件为空'), { statusCode: 400 })
+    const extension = fileName.toLowerCase().split('.').at(-1)
+    let mime = declaredMime || mediaTypeOf(fileName, '')
+    const audioHeader = buffer.length >= 12 && buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WAVE'
+    const isAudio = kindHeader === 'voice' || mime.startsWith('audio/') || ['wav', 'mp3', 'm4a', 'webm', 'ogg', 'flac'].includes(extension)
+    const isPdf = mime === 'application/pdf' || extension === 'pdf'
+    const isImage = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(mime) || ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(extension)
+    const isText = mime.startsWith('text/') || ['txt', 'md', 'csv', 'json'].includes(extension) || mime === 'application/json'
+    if (isAudio) {
+      if (!audioHeader) {
+        throw Object.assign(new Error('语音需要为 WAV 格式；请重新录音，或从页面选择音频文件（会自动转换为 16k WAV）'), { statusCode: 400 })
+      }
+      fileName = `${fileName.replace(/\.[^.]+$/, '') || 'voice-note'}.wav`
+      mime = 'audio/wav'
+    }
+    const saved = await memory.saveBlob(personId, buffer, fileName, mime)
+    const source = {
+      blobId: saved.blobId,
+      kind: isAudio ? 'voice' : isPdf ? 'pdf' : isImage ? 'image' : isText ? 'text' : 'file',
+      fileName: saved.fileName,
+      mime: isAudio ? 'audio/wav' : saved.mime,
+      bytes: saved.bytes,
+      sha256: saved.sha256,
+    }
+    const warnings = []
+    let text = ''
+    try {
+      if (isAudio) {
+        const speech = typeof getSpeech === 'function' ? getSpeech() : undefined
+        if (speech === undefined || typeof speech.transcribe !== 'function') {
+          throw new Error('当前 profile 未启用语音识别服务（Voice input），无法转写')
+        }
+        const language = String(req.headers['x-hm-language'] ?? 'zh').slice(0, 20) || 'zh'
+        const transcript = await speech.transcribe({
+          audioBase64: buffer.toString('base64'),
+          language,
+        }, AbortSignal.timeout(120000))
+        text = String(transcript?.text ?? '').trim()
+        if (text.length === 0) warnings.push('语音已保存，但识别结果为空；可以在下方补充文字后保存')
+        else source.transcript = text.slice(0, 20000)
+      } else if (isPdf) {
+        const rendered = await renderPdfPages(buffer)
+        if (rendered.truncated) warnings.push(`这份材料页数较多，只读取了前 ${rendered.pages} 页`)
+        const described = await describeMemoryMaterial({
+          advisor,
+          getAttachments: () => (typeof getAttachments === 'function' ? getAttachments() : undefined),
+          images: rendered.images,
+          fileName: saved.fileName,
+          sessionId: `health-manager:${personId}:material`,
+        })
+        text = described.text
+      } else if (isImage) {
+        const described = await describeMemoryMaterial({
+          advisor,
+          getAttachments: () => (typeof getAttachments === 'function' ? getAttachments() : undefined),
+          images: [{ data: buffer, mediaType: mime, name: saved.fileName }],
+          fileName: saved.fileName,
+          sessionId: `health-manager:${personId}:material`,
+        })
+        text = described.text
+      } else if (isText) {
+        text = buffer.toString('utf8').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim().slice(0, 20000)
+        if (text.length === 0) warnings.push('文件内容为空')
+      } else {
+        throw new Error('暂不支持这种文件类型；可以上传 PDF、图片、文本文件或语音，也可以直接输入文字')
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      warnings.push(`已保存原始文件，但自动读取失败：${message}。可以在下方手动补充文字后保存。`)
+    }
+    return sendJson(res, 200, { ok: true, data: { source, text, warnings } })
+  }
+
+  /** Serve one stored memory blob to the authenticated panel. */
+  const handleMemoryFile = async (req, res, pathname) => {
+    if (memory === undefined) throw Object.assign(new Error('长期记忆功能未启用'), { statusCode: 500 })
+    const prefix = '/health-manager/api/memory/file/'
+    const rest = decodeURIComponent(pathname.slice(prefix.length))
+    const slash = rest.indexOf('/')
+    if (slash <= 0) throw Object.assign(new Error('文件路径无效'), { statusCode: 400 })
+    const personId = rest.slice(0, slash)
+    const blobId = rest.slice(slash + 1)
+    let file
+    try {
+      file = await memory.readBlob(personId, blobId)
+    } catch (error) {
+      if (error?.code === 'ENOENT') throw Object.assign(new Error('附件不存在或已被删除'), { statusCode: 404 })
+      const message = error instanceof Error ? error.message : String(error)
+      if (message.includes('无效的文件标识') || message.includes('非法的文件路径')) {
+        throw Object.assign(new Error(message), { statusCode: 400 })
+      }
+      throw error
+    }
+    const encoded = encodeURIComponent(blobId)
+    res.writeHead(200, {
+      'content-type': file.mime,
+      'content-length': file.data.length,
+      'cache-control': 'private, max-age=300',
+      'content-disposition': `inline; filename*=UTF-8''${encoded}`,
+    })
+    res.end(file.data)
   }
 
   /**
@@ -363,6 +511,7 @@ export function createApiHandler({ store, advisor, config }) {
             warnings.push(`AI 建议生成失败：${error instanceof Error ? error.message : String(error)}。可稍后在面板中点击「重新生成建议」。`)
           }
         }
+        await nudgeInference(person.id)
         return sendJson(res, 200, { ok: true, data: { person, record, advice, warnings } })
       }
       case 'record.add': {
@@ -384,6 +533,7 @@ export function createApiHandler({ store, advisor, config }) {
             warnings.push(`AI 建议生成失败：${error instanceof Error ? error.message : String(error)}`)
           }
         }
+        await nudgeInference(person.id)
         return sendJson(res, 200, { ok: true, data: { person, record, advice, warnings } })
       }
       case 'record.delete': {
@@ -391,6 +541,7 @@ export function createApiHandler({ store, advisor, config }) {
           throw Object.assign(new Error('缺少参数'), { statusCode: 400 })
         }
         await store.deleteRecord(payload.personId, payload.recordId)
+        await nudgeInference(payload.personId)
         return sendJson(res, 200, { ok: true, data: { deleted: true } })
       }
       case 'advice.generate': {
@@ -406,6 +557,64 @@ export function createApiHandler({ store, advisor, config }) {
         }
         const advice = await store.getAdvice(payload.personId, payload.adviceId)
         return sendJson(res, 200, { ok: true, data: { advice } })
+      }
+      case 'memory.state': {
+        if (typeof payload?.personId !== 'string') throw Object.assign(new Error('缺少成员参数'), { statusCode: 400 })
+        return sendJson(res, 200, { ok: true, data: await memoryState(payload.personId) })
+      }
+      case 'memory.capture': {
+        if (typeof payload?.personId !== 'string') throw Object.assign(new Error('缺少成员参数'), { statusCode: 400 })
+        const event = await memory.addEvent(payload.personId, {
+          text: payload.text,
+          date: payload.date,
+          category: payload.category,
+          sources: payload.sources,
+        })
+        await nudgeInference(payload.personId)
+        return sendJson(res, 200, { ok: true, data: { event, state: await memoryState(payload.personId) } })
+      }
+      case 'memory.update': {
+        if (typeof payload?.personId !== 'string' || typeof payload?.eventId !== 'string') {
+          throw Object.assign(new Error('缺少成员或记忆 ID'), { statusCode: 400 })
+        }
+        const event = await memory.updateEvent(payload.personId, payload.eventId, payload.patch || {})
+        await nudgeInference(payload.personId)
+        return sendJson(res, 200, { ok: true, data: { event, state: await memoryState(payload.personId) } })
+      }
+      case 'memory.delete': {
+        if (typeof payload?.personId !== 'string' || typeof payload?.eventId !== 'string') {
+          throw Object.assign(new Error('缺少成员或记忆 ID'), { statusCode: 400 })
+        }
+        const result = await memory.deleteEvent(payload.personId, payload.eventId)
+        await nudgeInference(payload.personId)
+        return sendJson(res, 200, { ok: true, data: { deleted: result.deleted, state: await memoryState(payload.personId) } })
+      }
+      case 'memory.search': {
+        if (typeof payload?.personId !== 'string') throw Object.assign(new Error('缺少成员参数'), { statusCode: 400 })
+        return sendJson(res, 200, { ok: true, data: await memory.search(payload.personId, payload) })
+      }
+      case 'memory.export': {
+        if (typeof payload?.personId !== 'string') throw Object.assign(new Error('缺少成员参数'), { statusCode: 400 })
+        return sendJson(res, 200, { ok: true, data: await memory.export(payload.personId) })
+      }
+      case 'memory.import': {
+        if (typeof payload?.personId !== 'string') throw Object.assign(new Error('缺少成员参数'), { statusCode: 400 })
+        const imported = await memory.importObservations(payload.personId, payload)
+        await nudgeInference(payload.personId)
+        return sendJson(res, 200, { ok: true, data: { ...imported, state: await memoryState(payload.personId) } })
+      }
+      case 'hypotheses.refresh': {
+        if (typeof payload?.personId !== 'string') throw Object.assign(new Error('缺少成员参数'), { statusCode: 400 })
+        if (inference !== undefined) await inference.refresh(payload.personId, { force: true })
+        return sendJson(res, 200, { ok: true, data: await memoryState(payload.personId) })
+      }
+      case 'hypotheses.feedback': {
+        if (typeof payload?.personId !== 'string' || typeof payload?.hypothesisId !== 'string' || typeof payload?.feedback !== 'string') {
+          throw Object.assign(new Error('缺少参数'), { statusCode: 400 })
+        }
+        if (inference === undefined) throw Object.assign(new Error('当前插件未启用健康推断引擎'), { statusCode: 500 })
+        await inference.feedback(payload.personId, payload.hypothesisId, payload.feedback)
+        return sendJson(res, 200, { ok: true, data: await memoryState(payload.personId) })
       }
       default:
         throw Object.assign(new Error(`未知操作：${String(action)}`), { statusCode: 400 })
@@ -425,6 +634,8 @@ export function createApiHandler({ store, advisor, config }) {
       const url = new URL(req.url ?? '/', 'http://localhost')
       const pathname = url.pathname.replace(/\/+$/, '') || '/'
       if (pathname === '/health-manager/api/upload' && req.method === 'POST') return await handleUpload(req, res)
+      if (pathname === '/health-manager/api/memory/upload' && req.method === 'POST') return await handleMemoryUpload(req, res)
+      if (pathname.startsWith('/health-manager/api/memory/file/') && req.method === 'GET') return await handleMemoryFile(req, res, pathname)
       if (pathname.startsWith('/health-manager/api/file/') && req.method === 'GET') return await handleFile(req, res, pathname)
       if (pathname === '/health-manager/api' && req.method === 'POST') {
         const body = await readJsonBody(req)

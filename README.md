@@ -1,13 +1,17 @@
 # dsh-plugin-health-manager
 
-在 DeepSeek Harness 里管理多人健康的轻量本地插件：
+在 DeepSeek Harness 里管理多人健康的本地插件：
 
-- **每人一个文件夹，一份 `health.json`**：保存基本资料、全部健康记录和历次生成的风险与建议。
+- **每人一个文件夹，一份 `health.json`**：保存基本资料、全部体检/日常记录和历次生成的风险与建议。
 - **上传体检报告**：PDF、照片/截图、文本文件或直接粘贴文字；由当前多模态模型识别成结构化指标，**先给你确认/修改，确认后才写入健康 JSON**。
-- **每次更新后推送一次风险与建议**：所有建议都基于内置的《长寿管理》框架（12 个身体系统 + 三级监测体系），输出系统评估、健康风险、饮食、健身和补充监测建议。
-- **聊天里也能用**：注册了一组 `health_*` 工具，可以直接让我帮你记录、查看趋势、导入并确认体检报告。
+- **长期健康记忆库**：把不舒服、吃了什么药、医生说过什么、检查与生活习惯等日常信息持续记下来；支持文字、文件拖放/选择（PDF/图片/文本）、浏览器录音/音频转写。每条记忆都能追溯原文与原始附件，按成员隔离保存。
+- **可能的问题（实时推断）**：每次新增记忆、日常记录或体检记录后，先用本地确定性规则检查紧急信号（如胸痛伴出汗、卒中征象、呼吸困难等），再在后台结合长期记忆生成**风险假设**：可能的方向、紧急度、支持/反证、缺失信息、下一步检查/就医建议，以及需要警惕的严重情况。**不是诊断，不荐药，不替代医生。**
+- **每次更新后推送一次《长寿管理》建议**：基于内置的 12 个身体系统 + 三级监测体系，输出系统评估、健康风险、饮食、健身和补充监测建议。
+- **聊天里也能用**：注册了一组 `health_*` 工具，可以直接让 Agent 记录/召回长期记忆、查看风险假设、记录、查看趋势、导入并确认体检报告。
 
-> 建议仅供健康管理参考，不能替代医生诊断。
+> ⚠️ 本插件是健康管理辅助工具，所有风险提示/建议仅供健康管理参考，**不能替代医生诊断或处方**。出现急症或危险信号时请立即联系急救（中国大陆 120）或前往急诊。
+
+> 版本说明：`v0.3.1` 为合并发布版，包含原计划 `v0.2.0` 的长期记忆核心（文字/文件/语音、检索、工具与界面）和 `v0.3.0` 的实时推断（确定性急症规则 + 后台 LLM 风险假设与反馈），并合入真实安装联调中修复的问题（含网关 `x-opencode-session` 路由、否定语义误报等）。
 
 ## 数据存放
 
@@ -15,31 +19,37 @@
 
 ```
 <dataDir>/
-└── p_xxxxxxxxxx/            ← 每位成员一个文件夹
-    ├── health.json          ← 唯一数据源：person + records + advices
-    └── reports/             ← 归档的原始体检报告（PDF/图片）
+└── p_xxxxxxxxxx/              ← 每位成员一个文件夹
+    ├── health.json            ← 基本资料 + records + advices
+    ├── reports/               ← 归档的原始体检报告（PDF/图片）
+    └── memory/                ← 长期健康记忆
+        ├── events.jsonl       ← 追加式事实源（原文、标签、测量值、来源；含修订/删除墓碑）
+        ├── hypotheses.json    ← 风险假设、预警与后台分析状态（派生缓存，可重建）
+        ├── blobs/             ← 原始附件：图片、PDF、文本、WAV 语音
+        └── exports/           ← 用户导出（可选）
 ```
 
-`health.json` 里的每条记录包含日期、体检/日常类型、指标（含参考范围与偏高/偏低状态）、异常项数量、涉及的长寿系统；每次保存后在 `advices` 里追加一条该次生成的风险与建议。
+`health.json` 里的每条记录包含日期、体检/日常类型、指标（含参考范围与偏高/偏低状态）、异常项数量、涉及的长寿系统；每次保存后在 `advices` 里追加一条该次生成的风险与建议。长期记忆不会修改旧 `health.json`；`memory/events.jsonl` 是记忆的事实源，检索索引与 `hypotheses.json` 均可重建。
 
 ## 安装
 
 ```sh
-# 从 GitHub 安装（推荐，固定提交时可用 github:yanjie098/dsh-plugin-health-manager#<sha>）
-dsh plugin --profile web add github:yanjie098/dsh-plugin-health-manager
-dsh web
+# 从 GitHub 安装（本机 profile 为 desktop）
+dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.3.1'
+
+# 公开可访问时也可用简写
+dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.3.1
 
 # 或者从本地目录安装
-dsh plugin --profile web add <本目录的绝对路径>
-dsh web
+dsh plugin --profile desktop add <本目录的绝对路径>
 ```
 
-也可以在 Web UI 的插件管理面板里安装本地目录。安装后在侧边栏出现「健康管理」入口。
+也可以在 Web UI 的插件管理面板里安装本地目录或 tarball。安装后在侧边栏出现「健康管理」入口。其他环境请把 `desktop` 换成实际 profile 名（如 `web`）。
 
 卸载：
 
 ```sh
-dsh plugin --profile web remove dsh-plugin-health-manager
+dsh plugin --profile desktop remove dsh-plugin-health-manager
 ```
 
 ## 配置
@@ -54,7 +64,31 @@ dsh plugin --profile web remove dsh-plugin-health-manager
     model: ''
     requestTimeoutMs: 180000    # 单次模型调用超时
     maxUploadBytes: 15728640    # 上传文件大小上限
+    memory:
+      enabled: true
+      inference: true           # 是否后台生成风险假设；关闭后只保留规则预警与手动记录
+      model: ''                 # 留空跟随默认模型
+      sttProvider: ''           # 留空跟随 DSH 语音设置的 provider（本地 SenseVoice 或云端）
+      sttLanguage: 'zh'
+      hypothesisDebounceMs: 1500
+      maxAutoHypotheses: 5
 ```
+
+- 文本/附件默认只保存在本机 `dataDir`；识别、语音转写和风险假设会调用当前 DSH 已配置的模型与语音服务（可能为云端，取决于你的 DSH 设置），只发送本次所需内容/相关记忆片段。
+- 未启用 DSH 语音服务（Voice input）时，录音/音频上传会提示无法转写；仍可手动输入文字。当前 profile 已启用官方 Voice input。
+- `memory.inference: false` 时不调用模型做风险假设；本地急症规则仍然生效，手动保存记忆仍可用。
+
+## 使用：长期记忆与「可能的问题」
+
+打开侧边栏「健康管理」，选择成员后：
+
+1. **长期记忆 → 快速记录**：直接输入「今天下午头痛，吃了布洛芬 1 片」；或选择/拖入 PDF、检查单照片、文本文件；或点「语音记录」说一段话。文件/语音会自动抽取或转写成文字，先显示在输入框里，你可以修改后再点「保存到记忆库」。
+2. **时间线**：按日期查看每条记忆、分类（症状/用药/医生/检查/手环/生活/情绪）、标签、测量值和原始附件链接；支持关键词搜索、分类/日期筛选、编辑与删除。
+3. **可能的问题**：每次新增记忆或健康记录后自动触发评估（也可手动「重新评估」）。急症/紧急信号会在所有 tab 顶部提示；普通结论以「可能的方向」卡片展示，包含紧急度、置信度、支持/反证证据、缺失信息、建议下一步、需要警惕的严重情况和就医时机。
+4. **反馈**：对每条假设可以点「符合我的情况 / 不太对 / 医生已确认 / 已排除」，反馈会保留并影响后续状态。
+5. **导出**：长期记忆页可导出 Markdown；原始附件在 `memory/blobs/`。
+
+> 紧急规则是确定性筛查，宁可提示就医也不漏掉危险信号；它不能排除疾病。风险假设由模型基于你记录的内容生成，可能不完整或出错，**必须由医生判断**。
 
 ## 识别与生成流程
 
@@ -62,6 +96,7 @@ dsh plugin --profile web remove dsh-plugin-health-manager
 2. 模型返回结构化指标 → 面板展示**可编辑的确认表**（日期、机构/备注、小结、指标与参考范围都可改、可删、可加）。
 3. 点「确认保存并生成建议」→ 写入 `health.json` → 基于《长寿管理》框架生成风险与建议 → 同一个请求返回并展示（即“推送”）。
 4. 日常数据也一样：保存 → 写入 JSON → 推送一次该更新的建议。
+5. 新增记忆/日常/体检记录后，后台还会更新长期健康假设（`memory/hypotheses.json`）。
 
 > PDF 渲染依赖本机有 `pdftoppm`/`pdftocairo` 或 Ghostscript；如果都没有，PDF 上传会提示改用截图或粘贴文字。
 > 面板代码更新后，刷新一次 Web 页面即可加载最新客户端代码。
@@ -83,14 +118,43 @@ dsh plugin --profile web remove dsh-plugin-health-manager
 | `health_get_history` | 历史与趋势 |
 | `health_get_advice` | 查看最新/指定建议 |
 | `health_generate_advice` | 重新生成建议 |
+| `health_memory_capture` | 把对话中的健康信息写入指定成员的长期记忆 |
+| `health_memory_search` | 检索长期记忆（关键词/分类/日期，返回原文与来源） |
+| `health_memory_timeline` | 按时间线查看近期记忆 |
+| `health_memory_update` | 修正一条记忆的文字/日期/分类 |
+| `health_memory_forget` | 删除一条记忆（仅用户明确要求时） |
+| `health_hypotheses` | 查看当前风险假设/预警；`refresh=true` 立即重新评估 |
+| `health_hypotheses_feedback` | 记录用户/医生对假设的反馈（helpful / not-relevant / doctor-confirmed / ruled-out） |
+
+## 未来可穿戴/外部数据接口
+
+暂未实现手环 App 的解析、OAuth 或同步 UI。`host/memory.js` 预留了 `importObservations(personId, input)`，`POST /health-manager/api` 的 `memory.import` action 接收已经规范化的观测数据（供后续适配器调用）：
+
+```json
+{
+  "action": "memory.import",
+  "personId": "p_xxxxxxxxxx",
+  "source": { "adapter": "my-wearable-export", "fileName": "export.csv" },
+  "observations": [
+    { "date": "2026-12-20", "metric": "steps", "label": "步数", "value": 8000, "unit": "步" },
+    { "date": "2026-12-20", "metric": "sleep_hours", "label": "睡眠时长", "value": 6.5, "unit": "小时" }
+  ]
+}
+```
+
+适配器只需把设备/App 导出转成上述 `observations`（按日期聚合的指标）；导入后会生成 `category: 'wearable'` 的记忆事件并参与检索与推断。未来可在此基础上接入 [Open Wearables](https://github.com/the-momentum/open-wearables) 或各品牌导出解析器。
 
 ## 开发
 
-纯 JavaScript，无需构建：Host 入口 `index.js`，Client 模块 `client.js`，Host 逻辑在 `host/`。改动后重启 `dsh web` 或让插件重新加载即可。
+纯 JavaScript，无需构建：Host 入口 `index.js`，Client 模块 `client.js`，Host 逻辑在 `host/`（`memory.js` 记忆库、`inference.js`/`inference-rules.js` 推断、`memory-tools.js` 工具）。改动后重启 `dsh web` 或让插件重新加载即可。
 
 自检（无需浏览器）：
 
 ```sh
-node test/selftest.mjs       # Host：指标计算、健康 JSON 读写、建议解析
-node test/render-check.mjs   # Client：用桩 React 渲染全部面板组件
+node test/selftest.mjs          # Host：指标计算、健康 JSON 读写、建议解析
+node test/render-check.mjs      # Client：用桩 React 渲染所有面板组件 + 文件校验/拖放测试
+node test/memory-selftest.mjs   # Host：长期记忆存储、检索、附件、导入接口
+node test/inference-check.mjs   # Host：急症规则、证据校验、后台假设/反馈
 ```
+
+开发计划与调研见 [docs/plans/long-term-health-memory.md](docs/plans/long-term-health-memory.md)。

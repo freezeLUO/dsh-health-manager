@@ -56,7 +56,7 @@ window.__ModuleLoader__.load({
       toolbar: { display: 'flex', gap: 8, flexWrap: 'wrap' },
       scroll: { flex: 1, minHeight: 0, overflow: 'auto' },
       content: { maxWidth: 960, margin: '0 auto', padding: '18px 24px 48px' },
-      tabs: { display: 'flex', gap: 4, borderBottom: `1px solid ${C.border}`, padding: '0 24px' },
+      tabs: { display: 'flex', flexWrap: 'wrap', gap: 4, borderBottom: `1px solid ${C.border}`, padding: '0 24px' },
       tab: (active) => ({ padding: '9px 14px', cursor: 'pointer', border: 'none', background: 'transparent', color: active ? C.text : C.sub, font: 'inherit', fontWeight: active ? 600 : 400, borderBottom: active ? `2px solid ${C.brand}` : '2px solid transparent', marginBottom: -1 }),
       card: { border: `1px solid ${C.border}`, borderRadius: 10, background: C.layer, padding: 16, marginBottom: 14 },
       cardHead: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 10 },
@@ -84,8 +84,8 @@ window.__ModuleLoader__.load({
       td: { padding: '6px 8px', borderBottom: `1px solid ${C.border}`, verticalAlign: 'top' },
       chip: (tone) => ({
         display: 'inline-flex', alignItems: 'center', padding: '1px 7px', borderRadius: 999, fontSize: 11, lineHeight: 1.6,
-        background: tone === 'err' ? 'color-mix(in srgb, ' + C.err + ' 14%, transparent)' : tone === 'warn' ? 'color-mix(in srgb, ' + C.warn + ' 16%, transparent)' : tone === 'ok' ? 'color-mix(in srgb, ' + C.ok + ' 14%, transparent)' : C.layer2,
-        color: tone === 'err' ? C.err : tone === 'warn' ? C.warn : tone === 'ok' ? C.ok : C.sub,
+        background: tone === 'err' ? 'color-mix(in srgb, ' + C.err + ' 14%, transparent)' : tone === 'warn' ? 'color-mix(in srgb, ' + C.warn + ' 16%, transparent)' : tone === 'ok' ? 'color-mix(in srgb, ' + C.ok + ' 14%, transparent)' : tone === 'brand' ? 'color-mix(in srgb, ' + C.brand + ' 14%, transparent)' : C.layer2,
+        color: tone === 'err' ? C.err : tone === 'warn' ? C.warn : tone === 'ok' ? C.ok : tone === 'brand' ? C.brand : C.sub,
         border: `1px solid ${tone === 'err' ? 'transparent' : 'transparent'}`,
       }),
       overlay: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.38)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 24 },
@@ -162,6 +162,348 @@ window.__ModuleLoader__.load({
       bitmap.close?.()
       const dataUrl = canvas.toDataURL('image/jpeg', 0.82)
       return { name: file.name || 'report.jpg', mediaType: 'image/jpeg', base64: dataUrl.slice(dataUrl.indexOf(',') + 1) }
+    }
+
+    // ------------------------------------------------- memory & hypothesis helpers
+    const MEMORY_MAX_RECORD_SECONDS = 100
+    const MEMORY_TARGET_RATE = 16000
+    const MEMORY_TIMELINE_LIMIT = 100
+    const MEMORY_CATEGORY_LABELS = {
+      symptom: '症状/不适',
+      medication: '用药',
+      clinician: '医生/就诊',
+      test: '检查/指标',
+      wearable: '手环/设备',
+      lifestyle: '生活/习惯',
+      mood: '情绪/睡眠',
+      other: '其他',
+    }
+    const MEMORY_AUDIO_EXTENSIONS = /\.(wav|mp3|m4a|webm|ogg|oga|flac|aac|opus)$/i
+    const HYPOTHESIS_FEEDBACK = [
+      { value: 'helpful', label: '符合我的情况' },
+      { value: 'not-relevant', label: '不太对' },
+      { value: 'doctor-confirmed', label: '医生已确认' },
+      { value: 'ruled-out', label: '已排除' },
+    ]
+
+    /** Normalize an API list field that may be missing or a single value. */
+    function asArray(value) {
+      if (Array.isArray(value)) return value
+      if (value === undefined || value === null || value === '') return []
+      return [value]
+    }
+
+    /** Coerce one list entry (string or object) to readable text. */
+    function itemText(item) {
+      if (item === undefined || item === null) return ''
+      if (typeof item === 'string') return item
+      if (typeof item === 'number' || typeof item === 'boolean') return String(item)
+      if (typeof item === 'object') {
+        const value = item.text || item.label || item.name || item.title || item.quote || item.detail || item.value
+        if (value !== undefined && value !== null && String(value).length > 0) return String(value)
+        if (Array.isArray(item.items)) return item.items.map(itemText).filter(Boolean).join('；')
+        return ''
+      }
+      return String(item)
+    }
+
+    /** Short local timestamp for labels, without timezone conversion surprises. */
+    function formatStamp(value) {
+      if (value === undefined || value === null || value === '') return ''
+      if (typeof value === 'string') {
+        const text = value.trim()
+        if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text
+        if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(text) && !/(Z|[+-]\d\d:?\d\d)$/.test(text)) return text.replace('T', ' ').slice(0, 19)
+        const parsed = Date.parse(text)
+        if (Number.isFinite(parsed)) return formatStamp(new Date(parsed))
+        return text.slice(0, 40)
+      }
+      const date = value instanceof Date ? value : new Date(value)
+      if (Number.isNaN(date.getTime())) return ''
+      const pad = (number) => String(number).padStart(2, '0')
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+    }
+
+    function formatClock(seconds) {
+      const total = Math.max(0, Math.floor(Number(seconds) || 0))
+      return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
+    }
+
+    function memoryCategoryLabel(categories, key) {
+      const hit = Array.isArray(categories) ? categories.find((item) => item && item.key === key) : undefined
+      if (hit && hit.label) return String(hit.label)
+      return MEMORY_CATEGORY_LABELS[key] || String(key || '其他')
+    }
+
+    function memoryCategoryTone(category) {
+      return category === 'symptom' ? 'warn'
+        : category === 'mood' ? 'warn'
+          : category === 'medication' ? 'brand'
+            : category === 'clinician' ? 'brand'
+              : (category === 'test' || category === 'lifestyle') ? 'ok'
+                : 'idle'
+    }
+
+    function sourceKindLabel(kind) {
+      return kind === 'voice' ? '语音' : kind === 'image' ? '图片' : kind === 'pdf' ? 'PDF' : kind === 'text' ? '文本' : kind === 'wearable' ? '手环' : '文件'
+    }
+
+    function memoryFileUrl(personId, blobId) {
+      return `${API}/memory/file/${encodeURIComponent(personId)}/${encodeURIComponent(blobId)}`
+    }
+
+    function isAudioFile(file) {
+      const name = String((file && file.name) || '')
+      const type = String((file && file.type) || '').toLowerCase()
+      return type.startsWith('audio/') || MEMORY_AUDIO_EXTENSIONS.test(name)
+    }
+
+    /** Best-effort MIME type for a picked file (some browsers leave File.type empty). */
+    function memoryFileMime(file) {
+      const type = String((file && file.type) || '').toLowerCase()
+      if (type.length > 0) return file.type
+      const name = String((file && file.name) || '').toLowerCase()
+      if (name.endsWith('.pdf')) return 'application/pdf'
+      if (name.endsWith('.md')) return 'text/markdown; charset=utf-8'
+      if (name.endsWith('.txt')) return 'text/plain; charset=utf-8'
+      if (name.endsWith('.csv')) return 'text/csv; charset=utf-8'
+      if (name.endsWith('.json')) return 'application/json; charset=utf-8'
+      if (name.endsWith('.png')) return 'image/png'
+      if (/\.jpe?g$/.test(name)) return 'image/jpeg'
+      if (name.endsWith('.webp')) return 'image/webp'
+      if (name.endsWith('.gif')) return 'image/gif'
+      if (name.endsWith('.bmp')) return 'image/bmp'
+      if (name.endsWith('.mp3')) return 'audio/mpeg'
+      if (name.endsWith('.m4a')) return 'audio/mp4'
+      if (name.endsWith('.webm')) return 'audio/webm'
+      if (/\.(ogg|oga)$/.test(name)) return 'audio/ogg'
+      if (name.endsWith('.wav')) return 'audio/wav'
+      return 'application/octet-stream'
+    }
+
+    /** Downmix channels to mono and linearly resample to 16 kHz. */
+    function resampleToMono16k(channels, sampleRate, targetRate = MEMORY_TARGET_RATE) {
+      const list = Array.isArray(channels) ? channels : channels ? [channels] : []
+      if (list.length === 0) return new Float32Array(0)
+      let length = Infinity
+      for (const channel of list) length = Math.min(length, channel && channel.length ? channel.length : 0)
+      if (!Number.isFinite(length) || length <= 0) return new Float32Array(0)
+      const mono = new Float32Array(length)
+      for (const channel of list) {
+        for (let index = 0; index < length; index += 1) mono[index] += channel[index] / list.length
+      }
+      const rate = Number(sampleRate) > 0 ? Number(sampleRate) : targetRate
+      if (rate === targetRate) return mono
+      const outputLength = Math.max(1, Math.round((length * targetRate) / rate))
+      const output = new Float32Array(outputLength)
+      for (let index = 0; index < outputLength; index += 1) {
+        const position = (index * rate) / targetRate
+        const left = Math.floor(position)
+        const fraction = position - left
+        const a = mono[Math.min(left, length - 1)] || 0
+        const b = mono[Math.min(left + 1, length - 1)] || 0
+        output[index] = a + (b - a) * fraction
+      }
+      return output
+    }
+
+    /** Encode mono float samples as a 16-bit PCM WAV with a 44-byte header. */
+    function encodeWav16kMono(samples, sampleRate = MEMORY_TARGET_RATE) {
+      const frames = samples.length
+      const buffer = new ArrayBuffer(44 + frames * 2)
+      const view = new DataView(buffer)
+      const writeText = (offset, text) => {
+        for (let index = 0; index < text.length; index += 1) view.setUint8(offset + index, text.charCodeAt(index))
+      }
+      writeText(0, 'RIFF')
+      view.setUint32(4, 36 + frames * 2, true)
+      writeText(8, 'WAVE')
+      writeText(12, 'fmt ')
+      view.setUint32(16, 16, true)
+      view.setUint16(20, 1, true)
+      view.setUint16(22, 1, true)
+      view.setUint32(24, sampleRate, true)
+      view.setUint32(28, sampleRate * 2, true)
+      view.setUint16(32, 2, true)
+      view.setUint16(34, 16, true)
+      writeText(36, 'data')
+      view.setUint32(40, frames * 2, true)
+      for (let index = 0; index < frames; index += 1) {
+        const value = Math.max(-1, Math.min(1, Number(samples[index]) || 0))
+        view.setInt16(44 + index * 2, Math.round(value < 0 ? value * 0x8000 : value * 0x7fff), true)
+      }
+      return new Blob([buffer], { type: 'audio/wav' })
+    }
+
+    function blobToArrayBuffer(blob) {
+      if (blob && typeof blob.arrayBuffer === 'function') return blob.arrayBuffer()
+      return new Promise((resolve, reject) => {
+        try {
+          const reader = new FileReader()
+          reader.onload = () => resolve(reader.result)
+          reader.onerror = () => reject(new Error('读取音频数据失败'))
+          reader.readAsArrayBuffer(blob)
+        } catch (error) {
+          reject(error instanceof Error ? error : new Error('读取音频数据失败'))
+        }
+      })
+    }
+
+    /**
+     * Decode any browser-supported audio blob, downmix + resample it and
+     * return a 16 kHz mono 16-bit PCM WAV blob for the Host speech service.
+     * The temporary AudioContext is always closed before returning.
+     */
+    async function audioBlobToWav(blob) {
+      const AudioCtor = (typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext)) || (typeof globalThis !== 'undefined' && (globalThis.AudioContext || globalThis.webkitAudioContext))
+      if (typeof AudioCtor !== 'function') throw new Error('当前浏览器不支持音频解码（缺少 AudioContext）')
+      const context = new AudioCtor()
+      try {
+        const bytes = await blobToArrayBuffer(blob)
+        const decoded = await new Promise((resolve, reject) => {
+          let settled = false
+          const done = (value) => { if (!settled) { settled = true; resolve(value) } }
+          const fail = (error) => { if (!settled) { settled = true; reject(error instanceof Error ? error : new Error('音频解码失败')) } }
+          try {
+            const maybe = context.decodeAudioData(bytes, done, fail)
+            if (maybe && typeof maybe.then === 'function') maybe.then(done, fail)
+          } catch (error) {
+            fail(error)
+          }
+        })
+        const channels = []
+        for (let index = 0; index < decoded.numberOfChannels; index += 1) channels.push(decoded.getChannelData(index))
+        const samples = resampleToMono16k(channels, decoded.sampleRate, MEMORY_TARGET_RATE)
+        if (samples.length === 0) throw new Error('音频内容为空')
+        return encodeWav16kMono(samples, MEMORY_TARGET_RATE)
+      } finally {
+        try { if (context && typeof context.close === 'function') await context.close() } catch {}
+      }
+    }
+
+    /** Upload one binary attachment or converted voice WAV to the memory ingest route. */
+    async function uploadMemoryBlob(personId, blob, fileName, mime, kind, date) {
+      const headers = {
+        'content-type': mime || 'application/octet-stream',
+        'x-hm-person': personId,
+        'x-hm-kind': kind || 'file',
+        'x-hm-filename': encodeURIComponent(fileName || 'attachment'),
+        'x-hm-language': 'zh',
+      }
+      if (date) headers['x-hm-date'] = date
+      let response
+      try {
+        response = await fetch(`${API}/memory/upload`, { method: 'POST', headers, body: blob })
+      } catch (failure) {
+        throw new Error(`无法连接插件服务：${(failure && failure.message) || '网络错误'}`)
+      }
+      let body = null
+      try {
+        body = await response.json()
+      } catch {
+        throw new Error(`上传失败（HTTP ${response.status}）`)
+      }
+      if (!body || body.ok !== true) throw new Error((body && body.error && body.error.message) || `上传失败（HTTP ${response.status}）`)
+      return body.data || {}
+    }
+
+    // ---------------------------------------------- hypothesis display helpers
+    function urgencyInfo(urgency) {
+      if (urgency === 'emergency') return { label: '立即就医', tone: 'err', color: C.err, rank: 0 }
+      if (urgency === 'urgent') return { label: '尽快就医', tone: 'warn', color: C.warn, rank: 1 }
+      if (urgency === 'see-doctor') return { label: '建议就诊', tone: 'brand', color: C.brand, rank: 2 }
+      if (urgency === 'self-monitor') return { label: '观察记录', tone: 'ok', color: C.ok, rank: 3 }
+      if (urgency === 'insufficient') return { label: '信息不足', tone: 'idle', color: C.idle, rank: 4 }
+      return { label: '待评估', tone: 'idle', color: C.idle, rank: 5 }
+    }
+
+    function confidenceLabel(confidence) {
+      return confidence === 'high' ? '高' : confidence === 'moderate' ? '中' : confidence === 'low' ? '低' : '未标注'
+    }
+
+    function hypothesisStatusInfo(status) {
+      if (status === 'supported') return { label: '有证据支持', tone: 'ok' }
+      if (status === 'dismissed') return { label: '已忽略', tone: 'idle' }
+      if (status === 'doctor-confirmed') return { label: '医生已确认', tone: 'ok' }
+      if (status === 'ruled-out') return { label: '已排除', tone: 'idle' }
+      return { label: '新发现', tone: 'brand' }
+    }
+
+    function nextStepTypeLabel(type) {
+      return type === 'test' ? '建议检查' : type === 'doctor' ? '就医/咨询' : type === 'monitor' ? '监测记录' : type === 'lifestyle' ? '生活方式' : '下一步'
+    }
+
+    function feedbackLabel(value) {
+      const hit = HYPOTHESIS_FEEDBACK.find((item) => item.value === value)
+      return hit ? hit.label : String(value || '')
+    }
+
+    function feedbackNoticeText(value) {
+      return value === 'helpful' ? '已记录反馈：符合我的情况'
+        : value === 'not-relevant' ? '已记录反馈：不太对'
+          : value === 'doctor-confirmed' ? '已记录反馈：医生已确认'
+            : value === 'ruled-out' ? '已记录反馈：已排除'
+              : '已记录反馈'
+    }
+
+    /** The API may echo feedback as a string or as an object with a value. */
+    function hypothesisFeedbackValue(hypothesis) {
+      const raw = hypothesis && hypothesis.feedback
+      if (!raw) return ''
+      if (typeof raw === 'string') return raw
+      if (typeof raw === 'object') {
+        const value = raw.value || raw.choice || raw.feedback || raw.kind || ''
+        return typeof value === 'string' ? value : ''
+      }
+      return ''
+    }
+
+    function feedbackOptionActive(option, hypothesis, value) {
+      if (option === 'helpful') return value === 'helpful'
+      if (option === 'not-relevant') return value === 'not-relevant' || ((!value || value === 'not-relevant') && hypothesis && hypothesis.status === 'dismissed')
+      if (option === 'doctor-confirmed') return value === 'doctor-confirmed' || ((!value || value === 'doctor-confirmed') && hypothesis && hypothesis.status === 'doctor-confirmed')
+      if (option === 'ruled-out') return value === 'ruled-out' || ((!value || value === 'ruled-out') && hypothesis && hypothesis.status === 'ruled-out')
+      return false
+    }
+
+    function normalizeEvidence(item) {
+      if (item === undefined || item === null) return { id: '', quote: '', date: '', label: '', kind: '' }
+      if (typeof item === 'string') return { id: '', quote: item, date: '', label: '', kind: '' }
+      if (typeof item !== 'object') return { id: '', quote: String(item), date: '', label: '', kind: '' }
+      return {
+        id: item.id ? String(item.id) : '',
+        quote: typeof item.quote === 'string' ? item.quote : typeof item.text === 'string' ? item.text : '',
+        date: typeof item.date === 'string' ? item.date : '',
+        label: typeof item.label === 'string' ? item.label : typeof item.title === 'string' ? item.title : '',
+        kind: item.kind === 'record' ? 'record' : item.kind === 'memory' ? 'memory' : (item.kind ? String(item.kind) : ''),
+      }
+    }
+
+    function evidenceKindLabel(kind) {
+      return kind === 'record' ? '健康记录' : kind === 'memory' ? '长期记忆' : ''
+    }
+
+    function sortHypotheses(list) {
+      return asArray(list)
+        .filter((item) => item && typeof item === 'object')
+        .slice()
+        .sort((left, right) => urgencyInfo(left.urgency).rank - urgencyInfo(right.urgency).rank)
+    }
+
+    function groupEventsByDate(events) {
+      const groups = []
+      const byDate = new Map()
+      for (const event of events || []) {
+        const key = String((event && event.date) || '未注明日期')
+        let group = byDate.get(key)
+        if (!group) {
+          group = { date: key, events: [] }
+          byDate.set(key, group)
+          groups.push(group)
+        }
+        group.events.push(event)
+      }
+      return groups
     }
 
     // -------------------------------------------------------------- helpers
@@ -973,6 +1315,1230 @@ window.__ModuleLoader__.load({
           h('span', { style: S.memberMeta }, [sexText(person.sex), ageText(person), person.recordCount ? `${person.recordCount} 条记录` : '暂无记录'].filter(Boolean).join(' · '))))))
     }
 
+    // ------------------------------------------------------ alerts & hypotheses
+    /**
+     * Prominent emergency/urgent rule alerts. Rendered above every tab and
+     * inside the hypotheses tab when it is mounted on its own.
+     */
+    function AlertsBanner(props) {
+      const alerts = asArray(props.alerts)
+        .filter((alert) => alert && typeof alert === 'object')
+        .slice()
+        .sort((left, right) => (left.severity === 'emergency' ? 0 : 1) - (right.severity === 'emergency' ? 0 : 1))
+      if (alerts.length === 0) return null
+      return h('div', {
+        role: 'alert', 'aria-live': 'assertive', 'aria-label': '健康紧急提醒',
+        style: Object.assign({ marginBottom: 14, display: 'flex', flexDirection: 'column', gap: 8 }, props.style || {}),
+      },
+        alerts.map((alert, index) => {
+          const emergency = alert.severity === 'emergency'
+          const color = emergency ? C.err : C.warn
+          const evidence = asArray(alert.evidence).map(normalizeEvidence).filter((item) => item.quote || item.label || item.date).slice(0, 4)
+          const heading = emergency ? '紧急提醒：请立即联系急救或前往急诊' : '尽快就医提醒'
+          const created = formatStamp(alert.createdAt)
+          return h('div', {
+            key: alert.id || alert.ruleId || String(index),
+            style: {
+              border: `1px solid ${color}`, borderLeft: `4px solid ${color}`, borderRadius: 10,
+              background: `color-mix(in srgb, ${color} 9%, ${C.layer})`, padding: '11px 13px',
+            },
+          },
+            h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+              h('span', {
+                'aria-hidden': true,
+                style: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 20, height: 20, borderRadius: 999, background: color, color: '#fff', fontWeight: 700, fontSize: 13, flexShrink: 0 },
+              }, '!'),
+              h('strong', { style: { color, fontSize: 14 } }, heading),
+              h(Chip, { tone: emergency ? 'err' : 'warn' }, emergency ? '紧急' : '尽快就医'),
+              alert.title ? h('span', { style: { color: C.text, fontWeight: 600, flex: '1 1 220px', minWidth: 0 } }, alert.title) : null,
+              created ? h('span', { style: S.muted }, created) : null),
+            alert.detail ? h('div', { style: { fontSize: 12, marginTop: 6, color: C.text, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, alert.detail) : null,
+            h('div', { style: { fontSize: 12, marginTop: 6, fontWeight: 600, color: C.text, whiteSpace: 'pre-wrap' } },
+              `建议行动：${alert.action || (emergency ? '请立即联系急救（如 120）或前往最近的急诊，不要独自驾车。' : '请尽快联系医生或前往门诊评估。')}`),
+            evidence.length > 0 ? h('div', { style: { marginTop: 6, display: 'flex', flexDirection: 'column', gap: 3 } },
+              evidence.map((item, position) => h('div', {
+                key: item.id || String(position),
+                title: item.id ? `证据 ID：${item.id}` : undefined,
+                style: { fontSize: 11, color: C.sub, borderLeft: `2px solid ${color}`, paddingLeft: 8, whiteSpace: 'pre-wrap', wordBreak: 'break-word' },
+              }, [item.date, item.label, item.quote ? `“${item.quote}”` : ''].filter(Boolean).join(' · ')))) : null,
+            emergency ? h('div', { style: { fontSize: 11, marginTop: 6, color: C.sub } },
+              '这不是诊断，但请不要等待模型评估或自行观察。如情况紧急或正在加重，请立即拨打急救电话（如 120）或前往最近急诊；不要独自驾车；如手边有用药清单请带上。') : null)
+        }))
+    }
+
+    function EvidenceItems(props) {
+      const items = asArray(props.items).map(normalizeEvidence).filter((item) => item.quote || item.label || item.date)
+      if (items.length === 0) return null
+      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 5, marginTop: 4 } },
+        items.map((item, index) => h('div', {
+          key: item.id || String(index),
+          title: item.id ? `证据 ID：${item.id}` : undefined,
+          style: { fontSize: 12, borderLeft: `2px solid ${props.color || C.border2}`, padding: '4px 8px', background: C.layer2, borderRadius: '0 6px 6px 0' },
+        },
+          h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', color: C.sub, fontSize: 11, marginBottom: 2 } },
+            item.date ? h('span', null, item.date) : null,
+            item.kind ? h('span', null, evidenceKindLabel(item.kind)) : null,
+            item.label ? h('span', { style: { color: C.text } }, item.label) : null),
+          item.quote ? h('div', { style: { color: C.text, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, `“${item.quote}”`) : null)))
+    }
+
+    function HypothesisCard(props) {
+      const hypothesis = props.hypothesis || {}
+      const urgency = urgencyInfo(hypothesis.urgency)
+      const status = hypothesisStatusInfo(hypothesis.status)
+      const feedbackValue = hypothesisFeedbackValue(hypothesis)
+      const busy = props.busy === true
+      const feedbackBusy = props.feedbackBusy || ''
+      const supporting = asArray(hypothesis.supporting)
+      const contradicting = asArray(hypothesis.contradicting)
+      const missingInfo = asArray(hypothesis.missingInfo).map(itemText).filter(Boolean)
+      const nextSteps = asArray(hypothesis.nextSteps).filter((step) => step !== null && step !== undefined && (typeof step !== 'object' || Object.keys(step).length > 0))
+      const cannotMiss = asArray(hypothesis.cannotMiss).map(itemText).filter(Boolean)
+      const whenToSeekCare = asArray(hypothesis.whenToSeekCare).map(itemText).filter(Boolean)
+      const cardBg = hypothesis.urgency === 'emergency' ? `color-mix(in srgb, ${C.err} 6%, ${C.layer})`
+        : hypothesis.urgency === 'urgent' ? `color-mix(in srgb, ${C.warn} 5%, ${C.layer})`
+          : C.layer
+      const list = (items) => h('ul', { style: { margin: 0, paddingLeft: 18, fontSize: 12 } },
+        items.map((item, index) => h('li', { key: String(index), style: { marginBottom: 2, wordBreak: 'break-word' } }, item)))
+      const careColor = hypothesis.urgency === 'emergency' ? C.err : C.warn
+      return h('div', {
+        style: { border: `1px solid ${C.border}`, borderLeft: `3px solid ${urgency.color}`, borderRadius: 10, background: cardBg, padding: '12px 14px', marginBottom: 12 },
+      },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 6 } },
+          h(Chip, { tone: urgency.tone }, urgency.label),
+          h('strong', { style: { fontSize: 14, flex: '1 1 200px', minWidth: 0, wordBreak: 'break-word' } }, hypothesis.label || '可能的方向'),
+          h(Chip, { tone: status.tone }, status.label),
+          h(Chip, { tone: 'idle' }, `置信度：${confidenceLabel(hypothesis.confidence)}`)),
+        hypothesis.summary ? h('div', { style: { fontSize: 13, margin: '4px 0 2px', whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, hypothesis.summary) : null,
+        supporting.length > 0 ? h('div', { style: { marginTop: 8 } },
+          h('div', { style: { fontSize: 11, fontWeight: 600, color: C.sub, marginBottom: 2 } }, '支持证据'),
+          h(EvidenceItems, { items: supporting, color: C.ok })) : null,
+        contradicting.length > 0 ? h('div', { style: { marginTop: 8 } },
+          h('div', { style: { fontSize: 11, fontWeight: 600, color: C.sub, marginBottom: 2 } }, '反证 / 不一致的线索'),
+          h(EvidenceItems, { items: contradicting, color: C.warn })) : null,
+        missingInfo.length > 0 ? h('div', { style: { marginTop: 8 } },
+          h('div', { style: { fontSize: 11, fontWeight: 600, color: C.sub, marginBottom: 2 } }, '还缺少的信息'),
+          list(missingInfo)) : null,
+        nextSteps.length > 0 ? h('div', { style: { marginTop: 8 } },
+          h('div', { style: { fontSize: 11, fontWeight: 600, color: C.sub, marginBottom: 3 } }, '建议下一步'),
+          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+            nextSteps.map((step, index) => {
+              if (typeof step === 'string') return h('div', { key: String(index), style: { fontSize: 12 } }, `· ${step}`)
+              const timeframe = itemText(step.timeframe)
+              return h('div', { key: String(index), style: { display: 'flex', alignItems: 'flex-start', gap: 6, flexWrap: 'wrap', fontSize: 12 } },
+                h(Chip, { tone: 'brand' }, nextStepTypeLabel(step.type)),
+                h('span', { style: { flex: '1 1 180px', minWidth: 0, wordBreak: 'break-word' } }, itemText(step) || '（未填写具体建议）'),
+                timeframe ? h('span', { style: { color: C.sub, fontSize: 11, whiteSpace: 'nowrap' } }, `时间：${timeframe}`) : null)
+            }))) : null,
+        cannotMiss.length > 0 ? h('div', { style: { marginTop: 8 } },
+          h('div', { style: { fontSize: 11, fontWeight: 600, color: C.err, marginBottom: 2 } }, '需要医生留意排除的情况（不能漏掉）'),
+          list(cannotMiss)) : null,
+        whenToSeekCare.length > 0 ? h('div', {
+          style: { marginTop: 8, border: `1px solid ${careColor}`, background: `color-mix(in srgb, ${careColor} 7%, transparent)`, borderRadius: 8, padding: '7px 9px' },
+        },
+          h('div', { style: { fontSize: 11, fontWeight: 600, color: C.text, marginBottom: 2 } }, '何时需要就医'),
+          list(whenToSeekCare)) : null,
+        h('div', { style: { marginTop: 10, paddingTop: 8, borderTop: `1px solid ${C.border}` } },
+          h('div', { style: { fontSize: 11, color: C.sub, marginBottom: 5 } }, '这个方向符合你的情况吗？可以反馈给医生看，也帮助后续评估调整：'),
+          h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+            HYPOTHESIS_FEEDBACK.map((option) => {
+              const active = feedbackOptionActive(option.value, hypothesis, feedbackValue)
+              const pendingThis = feedbackBusy === `${hypothesis.id}:${option.value}`
+              return h(Button, {
+                key: option.value, small: true,
+                disabled: busy || Boolean(feedbackBusy),
+                style: active ? { borderColor: C.brand, color: C.brand, background: `color-mix(in srgb, ${C.brand} 10%, transparent)` } : {},
+                onClick: () => props.onFeedback?.(hypothesis, option.value),
+              }, pendingThis ? '提交中…' : `${active ? '✓ ' : ''}${option.label}`)
+            })),
+          feedbackValue ? h('div', { style: { color: C.sub, fontSize: 11, marginTop: 5 } }, `已反馈：${feedbackLabel(feedbackValue)}`) : null))
+    }
+
+    function HypothesesTab(props) {
+      const memory = props.memory
+      const [busy, setBusy] = useState(false)
+      const [feedbackBusy, setFeedbackBusy] = useState('')
+      const [error, setError] = useState('')
+      const [feedbackError, setFeedbackError] = useState('')
+      const aliveRef = useRef(true)
+      const busyRef = useRef(false)
+      const feedbackBusyRef = useRef('')
+
+      useEffect(() => {
+        aliveRef.current = true
+        return () => { aliveRef.current = false }
+      }, [])
+
+      const applyState = async (state) => {
+        let applied = false
+        if (state && typeof props.onState === 'function') applied = props.onState(state) === true
+        if (!applied) {
+          try { await props.onRefresh?.() } catch {}
+        }
+      }
+
+      const refresh = async () => {
+        if (busyRef.current) return
+        busyRef.current = true
+        setBusy(true)
+        setError('')
+        setFeedbackError('')
+        try {
+          const state = await api('hypotheses.refresh', { personId: props.personId })
+          if (!aliveRef.current) return
+          await applyState(state)
+          if (aliveRef.current) props.showNotice?.('ok', '已重新评估可能的方向')
+        } catch (failure) {
+          if (!aliveRef.current) return
+          const message = failure && failure.message ? failure.message : String(failure)
+          setError(`重新评估失败：${message}`)
+          props.showNotice?.('err', `重新评估失败：${message}`)
+        } finally {
+          busyRef.current = false
+          if (aliveRef.current) setBusy(false)
+        }
+      }
+
+      const sendFeedback = async (hypothesis, value) => {
+        if (feedbackBusyRef.current || busyRef.current) return
+        const id = hypothesis && hypothesis.id ? String(hypothesis.id) : ''
+        if (!id) {
+          setFeedbackError('这条假设缺少标识，暂时无法提交反馈')
+          return
+        }
+        const token = `${id}:${value}`
+        feedbackBusyRef.current = token
+        setFeedbackBusy(token)
+        setFeedbackError('')
+        try {
+          const state = await api('hypotheses.feedback', { personId: props.personId, hypothesisId: id, feedback: value })
+          if (!aliveRef.current) return
+          await applyState(state)
+          if (aliveRef.current) props.showNotice?.('ok', feedbackNoticeText(value))
+        } catch (failure) {
+          if (!aliveRef.current) return
+          const message = failure && failure.message ? failure.message : String(failure)
+          setFeedbackError(message)
+          props.showNotice?.('err', `反馈提交失败：${message}`)
+        } finally {
+          feedbackBusyRef.current = ''
+          if (aliveRef.current) setFeedbackBusy('')
+        }
+      }
+
+      if (!memory) {
+        return h('div', { style: S.card },
+          props.memoryError
+            ? h('div', null,
+              h('div', { role: 'alert', style: { color: C.err, fontSize: 13, marginBottom: 8, whiteSpace: 'pre-wrap' } }, `无法加载可能的问题：${props.memoryError}`),
+              h('div', { style: Object.assign({}, S.muted, { marginBottom: 10 }) }, '可能的问题依赖长期记忆与后台评估服务；请确认插件服务已更新并正在运行后重试。'),
+              h(Button, { onClick: () => { void props.onRefresh?.() } }, '重新加载'))
+            : h('div', { style: S.muted }, '正在加载评估结果…'))
+      }
+
+      const analysis = memory.analysis && typeof memory.analysis === 'object' ? memory.analysis : {}
+      const status = typeof analysis.status === 'string' ? analysis.status : 'idle'
+      const autoBusy = status === 'pending' || status === 'running'
+      const hypotheses = sortHypotheses(memory.hypotheses)
+      const alerts = asArray(memory.alerts).filter((alert) => alert && typeof alert === 'object')
+      const summary = typeof memory.summary === 'string' ? memory.summary.trim() : ''
+      const questions = asArray(memory.questions).map(itemText).filter(Boolean)
+      const updatedAt = formatStamp(analysis.updatedAt)
+      const modelText = typeof analysis.model === 'string' ? analysis.model
+        : analysis.model && typeof analysis.model === 'object' ? String(analysis.model.model || analysis.model.name || '') : ''
+      const analysisError = analysis.error ? itemText(analysis.error) : ''
+      const statusText = status === 'pending' ? '已收到新记录，正在排队评估可能的方向…'
+        : status === 'running' ? '正在结合长期记忆评估可能的方向…（可能需要几秒到数十秒，完成后页面会自动更新）'
+          : status === 'error' ? '本次评估未完成'
+            : status === 'done' ? '评估已完成'
+              : '尚未评估'
+      const statusColor = autoBusy ? C.brand : status === 'error' ? C.err : C.sub
+      return h('div', null,
+        props.globalAlerts ? null : h(AlertsBanner, { alerts }),
+        h('div', { style: { border: `1px solid ${C.border2}`, borderLeft: `3px solid ${C.warn}`, borderRadius: 10, background: C.layer, padding: '10px 12px', marginBottom: 12, fontSize: 12, color: C.sub } },
+          h('strong', { style: { color: C.text } }, '这不是诊断。'),
+          '「可能的问题」根据你记录的长期记忆、规则与模型给出健康管理参考方向，不能替代医生面诊，也不能作为自行用药、停药或调整剂量的依据。',
+          h('span', { style: { color: C.text, fontWeight: 600 } }, '如出现胸痛、呼吸困难、意识改变、严重过敏等紧急情况，请立即联系急救（如 120）或前往急诊。')),
+        props.memoryError ? h('div', { style: Object.assign({}, S.warnBox, { borderColor: C.warn, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }) },
+          h('span', { style: { flex: '1 1 200px' } }, `刷新失败：${props.memoryError}。当前显示的是上次加载的结果。`),
+          h(Button, { small: true, onClick: () => { void props.onRefresh?.() } }, '重新加载')) : null,
+        h('div', { style: S.card },
+          h('div', { style: S.cardHead },
+            h('div', { style: S.cardTitle }, '可能的问题（风险假设）'),
+            h(Button, { small: true, kind: 'primary', onClick: () => { void refresh() }, disabled: busy }, busy ? '正在评估…' : '重新评估')),
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12, marginBottom: 6 } },
+            autoBusy ? h('span', { 'aria-hidden': true, style: { width: 8, height: 8, borderRadius: 8, background: C.brand, display: 'inline-block' } }) : null,
+            h('span', { style: { color: statusColor, fontWeight: autoBusy || status === 'error' ? 600 : 400 } }, statusText),
+            updatedAt ? h('span', { style: S.muted }, `最近评估：${updatedAt}`) : null,
+            modelText ? h('span', { style: S.muted }, `模型：${modelText}`) : null),
+          status === 'error' ? h('div', { style: Object.assign({}, S.warnBox, { borderColor: C.err, background: `color-mix(in srgb, ${C.err} 8%, transparent)` }) },
+            h('div', { style: { color: C.err, fontWeight: 600, marginBottom: 2 } }, '评估暂未完成'),
+            h('div', { style: { whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, analysisError || '模型或后台评估暂时不可用；规则预警与已有结果不受影响。'),
+            h('div', { style: { color: C.sub, fontSize: 11, marginTop: 4 } }, '可以稍后点击右上角「重新评估」重试；如有持续或加重的不适，请直接就医，不要等待评估。')) : null,
+          error ? h('div', { role: 'alert', style: { color: C.err, fontSize: 12, marginTop: 6, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, error) : null,
+          autoBusy ? h('div', { style: { color: C.sub, fontSize: 11, marginTop: 4 } }, '评估完成后页面会自动刷新；如果等了很久仍停在评估中，可以点击「重新评估」。') : null),
+        summary || questions.length > 0 ? h('div', { style: S.card },
+          summary ? h('div', null,
+            h('div', { style: { fontSize: 12, fontWeight: 600, color: C.sub, marginBottom: 4 } }, status === 'done' ? '本次评估摘要' : '最近一次评估摘要'),
+            h('div', { style: { fontSize: 13, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, summary)) : null,
+          questions.length > 0 ? h('div', { style: { marginTop: summary ? 10 : 0 } },
+            h('div', { style: { fontSize: 12, fontWeight: 600, color: C.sub, marginBottom: 4 } }, '可以补充或与医生讨论的问题'),
+            h('ul', { style: { margin: 0, paddingLeft: 18, fontSize: 12 } },
+              questions.map((question, index) => h('li', { key: String(index), style: { marginBottom: 2, wordBreak: 'break-word' } }, question))),
+            h('div', { style: { color: C.sub, fontSize: 11, marginTop: 4 } }, '在「长期记忆」里补充这些信息后再重新评估，结果会更有参考价值。')) : null) : null,
+        feedbackError ? h('div', { role: 'alert', style: { color: C.err, fontSize: 12, marginBottom: 8, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, `反馈提交失败：${feedbackError}`) : null,
+        h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 8 } },
+          h('div', { style: { fontSize: 14, fontWeight: 600 } }, `可能的方向（${hypotheses.length}）`),
+          h('div', { style: S.muted }, autoBusy ? '评估更新中，以下为已有结果（如有）' : hypotheses.length > 1 ? '按紧急程度排序，仅供与医生沟通时参考' : '仅供与医生沟通时参考')),
+        hypotheses.length === 0
+          ? h('div', { style: S.card },
+            h('div', { style: { fontSize: 13, marginBottom: 4 } },
+              status === 'done' ? '这次评估没有发现足够证据支持某个明确方向。'
+                : autoBusy ? '正在评估，完成后会在这里列出可能的方向与依据。'
+                  : status === 'error' ? '本次评估没有完成，暂时没有新的可能方向；可以点击「重新评估」重试。'
+                    : '还没有可展示的评估结果。'),
+            h('div', { style: S.muted }, '继续记录症状、用药、检查结果和医生意见，保存后会自动重新评估；如有持续或加重的不适，请及时就医，不要等待评估结果。'))
+          : hypotheses.map((hypothesis, index) => h(HypothesisCard, {
+            key: hypothesis.id || `hypothesis-${index}`,
+            hypothesis, busy, feedbackBusy,
+            onFeedback: (item, value) => { void sendFeedback(item, value) },
+          })),
+        h('div', { style: { color: C.sub, fontSize: 11, marginTop: 4 } },
+          '以上「可能的方向」是风险假设，不是诊断，也不代表一定存在某种疾病；请以医生面诊和检查结果为准。'))
+    }
+
+    // ------------------------------------------------------------ memory tab
+    function MemoryEventCard(props) {
+      const event = props.event || {}
+      const personId = props.personId
+      const categories = props.categories || []
+      const [expanded, setExpanded] = useState(false)
+      const text = String(event.text || '')
+      const collapsible = text.length > 180
+      const shownText = collapsible && !expanded ? `${text.slice(0, 150)}…` : text
+      const entities = asArray(event.entities).filter((item) => item !== null && item !== undefined)
+      const entityNames = entities.map((entity) => (entity && typeof entity === 'object' ? String(entity.name || '') : String(entity)))
+      const tags = asArray(event.tags).map(itemText).filter((tag) => tag.length > 0 && !entityNames.includes(tag))
+      const measurements = asArray(event.measurements).filter((item) => item && typeof item === 'object')
+      const sources = asArray(event.sources).filter((item) => item && typeof item === 'object')
+      const title = String(event.title || '').trim() || memoryCategoryLabel(categories, event.category)
+      const created = formatStamp(event.createdAt)
+      const createdClock = created.length >= 16 ? created.slice(11, 16) : ''
+      return h('div', { style: { border: `1px solid ${C.border}`, borderRadius: 9, background: C.layer2, padding: '9px 11px', marginBottom: 8 } },
+        h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' } },
+          h('div', { style: { flex: '1 1 220px', minWidth: 0 } },
+            h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+              h(Chip, { tone: memoryCategoryTone(event.category) }, memoryCategoryLabel(categories, event.category)),
+              h('strong', { style: { fontSize: 13, wordBreak: 'break-word' } }, title),
+              event.kind === 'wearable' ? h(Chip, { tone: 'idle' }, '手环导入') : null,
+              createdClock ? h('span', { style: { color: C.sub, fontSize: 11 } }, createdClock) : null),
+            shownText.length > 0
+              ? h('div', { style: { fontSize: 13, marginTop: 5, whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: C.text } }, shownText)
+              : h('div', { style: { fontSize: 12, marginTop: 5, color: C.sub } }, '（仅附件，建议补充一句文字说明，便于以后检索）'),
+            collapsible ? h('button', {
+              type: 'button',
+              style: { border: 'none', background: 'transparent', color: C.brand, cursor: 'pointer', padding: '2px 0', font: 'inherit', fontSize: 12 },
+              onClick: () => setExpanded((current) => !current),
+            }, expanded ? '收起全文' : '展开全文') : null,
+            measurements.length > 0 ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 6, alignItems: 'center' } },
+              h('span', { style: { fontSize: 11, color: C.sub } }, '测量：'),
+              measurements.map((item, index) => h('span', { key: `${item.metric || item.label || 'm'}-${index}`, style: S.chip('ok') },
+                `${item.label || item.metric || '指标'} ${item.value}${item.unit ? ` ${item.unit}` : ''}`))) : null,
+            entities.length > 0 || tags.length > 0 ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 6 } },
+              entities.map((entity, index) => {
+                const name = entity && typeof entity === 'object' ? String(entity.name || '') : String(entity)
+                const type = entity && typeof entity === 'object' ? String(entity.type || '') : ''
+                if (name.length === 0) return null
+                return h('span', { key: `e-${index}-${name}`, title: type ? `实体类型：${type}` : undefined, style: S.chip('brand') }, name)
+              }),
+              tags.map((tag, index) => h('span', { key: `t-${index}-${tag}`, style: S.chip() }, `#${tag}`))) : null,
+            sources.length > 0 ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 6, alignItems: 'center' } },
+              h('span', { style: { fontSize: 11, color: C.sub } }, '来源：'),
+              sources.map((source, index) => {
+                const label = `${sourceKindLabel(source.kind)} · ${source.fileName || '附件'}`
+                const titleText = [source.fileName || '附件', source.mime || '', formatFileSize(source.bytes)].filter(Boolean).join(' · ')
+                if (source.blobId) {
+                  return h('a', {
+                    key: source.blobId || String(index),
+                    href: memoryFileUrl(personId, source.blobId),
+                    target: '_blank', rel: 'noreferrer',
+                    title: `${titleText}（在新窗口打开原始附件）`,
+                    style: Object.assign({}, S.chip('brand'), { textDecoration: 'none' }),
+                  }, label)
+                }
+                return h('span', { key: String(index), title: titleText || undefined, style: S.chip() }, label)
+              })) : null),
+          h('div', { style: { display: 'flex', gap: 5, flexShrink: 0 } },
+            h(Button, { small: true, disabled: props.busy, onClick: () => props.onEdit?.(event) }, '编辑'),
+            h(Button, { small: true, kind: 'danger', disabled: props.busy, onClick: () => props.onDelete?.(event) }, '删除'))))
+    }
+
+    function MemoryEditDialog(props) {
+      const event = props.event || {}
+      const [text, setText] = useState(event.text || '')
+      const [date, setDate] = useState(event.date || '')
+      const [category, setCategory] = useState(event.category || 'other')
+      const [error, setError] = useState('')
+      const [busy, setBusy] = useState(false)
+      const categories = Array.isArray(props.categories) && props.categories.length > 0
+        ? props.categories
+        : Object.keys(MEMORY_CATEGORY_LABELS).map((key) => ({ key, label: MEMORY_CATEGORY_LABELS[key] }))
+      const hasSources = asArray(event.sources).length > 0
+      const submit = async () => {
+        if (busy) return
+        const cleaned = text.trim()
+        if (cleaned.length === 0 && !hasSources) {
+          setError('记忆内容不能为空')
+          return
+        }
+        setBusy(true)
+        setError('')
+        try {
+          await props.onSave({ text: cleaned, date, category })
+        } catch (failure) {
+          setError(failure && failure.message ? failure.message : String(failure))
+        } finally {
+          setBusy(false)
+        }
+      }
+      return h(Modal, { title: '编辑记忆', onClose: props.onClose, width: 700 },
+        h('div', { style: Object.assign({}, S.muted, { marginBottom: 8 }) }, '修改后会重新抽取实体与测量值，并触发「可能的问题」重新评估。'),
+        h(Field, { label: '内容' }, h('textarea', {
+          style: Object.assign({}, S.input, { minHeight: 130, resize: 'vertical', lineHeight: 1.6 }),
+          value: text, placeholder: '记录内容…',
+          onChange: (changeEvent) => setText(changeEvent.target.value),
+        })),
+        h('div', { style: S.grid2 },
+          h(Field, { label: '日期' }, h(TextInput, { type: 'date', value: date, onChange: setDate })),
+          h(Field, { label: '类型' }, h('select', { style: S.input, value: category, onChange: (changeEvent) => setCategory(changeEvent.target.value) },
+            categories.map((item) => h('option', { key: item.key, value: item.key }, item.label || MEMORY_CATEGORY_LABELS[item.key] || item.key))))),
+        hasSources ? h('div', { style: Object.assign({}, S.muted, { marginTop: 6 }) }, `这条记忆保留了 ${asArray(event.sources).length} 个附件；编辑文字或分类不会移除附件。`) : null,
+        error ? h('div', { role: 'alert', style: { color: C.err, fontSize: 12, marginTop: 8, whiteSpace: 'pre-wrap' } }, error) : null,
+        h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 } },
+          h(Button, { onClick: props.onClose, disabled: busy }, '取消'),
+          h(Button, { kind: 'primary', onClick: () => { void submit() }, disabled: busy }, busy ? '保存中…' : '保存修改')))
+    }
+
+    function MemoryTab(props) {
+      const { personId, memory, memoryError, showNotice } = props
+      const initialToday = props.today || (memory && memory.today) || ''
+      const [text, setText] = useState('')
+      const [date, setDate] = useState(initialToday)
+      const [sources, setSources] = useState([])
+      const [uploadNotes, setUploadNotes] = useState([])
+      const [uploading, setUploading] = useState(false)
+      const [voiceBusy, setVoiceBusy] = useState(false)
+      const [saving, setSaving] = useState(false)
+      const [error, setError] = useState('')
+      const [dragOver, setDragOver] = useState(false)
+      const [recording, setRecording] = useState(false)
+      const [starting, setStarting] = useState(false)
+      const [stopping, setStopping] = useState(false)
+      const [recSeconds, setRecSeconds] = useState(0)
+      const [recHint, setRecHint] = useState('')
+      const [query, setQuery] = useState('')
+      const [category, setCategory] = useState('')
+      const [results, setResults] = useState(null)
+      const [searching, setSearching] = useState(false)
+      const [searchError, setSearchError] = useState('')
+      const [refreshing, setRefreshing] = useState(false)
+      const [editEvent, setEditEvent] = useState(null)
+      const [deleteTarget, setDeleteTarget] = useState(null)
+      const [deleteBusy, setDeleteBusy] = useState(false)
+      const [deleteError, setDeleteError] = useState('')
+      const [exporting, setExporting] = useState(false)
+
+      const aliveRef = useRef(true)
+      const fileInputRef = useRef(null)
+      const dateRef = useRef(date)
+      const dateTouchedRef = useRef(false)
+      const uploadingRef = useRef(false)
+      const voiceBusyRef = useRef(false)
+      const savingRef = useRef(false)
+      const startingRef = useRef(false)
+      const recordingRef = useRef(false)
+      const stoppingRef = useRef(false)
+      const recorderRef = useRef(null)
+      const streamRef = useRef(null)
+      const chunksRef = useRef([])
+      const recordTimerRef = useRef(null)
+      const recordStartedRef = useRef(0)
+      const dragDepthRef = useRef(0)
+      const searchSeqRef = useRef(0)
+      const deleteBusyRef = useRef(false)
+
+      useEffect(() => {
+        aliveRef.current = true
+        return () => {
+          aliveRef.current = false
+          searchSeqRef.current += 1
+          stopRecordingResources()
+        }
+      }, [])
+
+      useEffect(() => {
+        dateRef.current = date
+      }, [date])
+
+      useEffect(() => {
+        if (!dateTouchedRef.current && !date && initialToday) {
+          dateRef.current = initialToday
+          setDate(initialToday)
+        }
+      }, [initialToday, date])
+
+      // ------------------------------------------------------ recording helpers
+      function clearRecordTimer() {
+        if (recordTimerRef.current !== null && recordTimerRef.current !== undefined) {
+          clearInterval(recordTimerRef.current)
+          recordTimerRef.current = null
+        }
+      }
+
+      function stopStreamTracks() {
+        const stream = streamRef.current
+        streamRef.current = null
+        if (stream && typeof stream.getTracks === 'function') {
+          for (const track of stream.getTracks()) {
+            try { track.stop() } catch {}
+          }
+        }
+      }
+
+      /** Release timer, MediaRecorder handlers, MediaStream tracks and pending chunks. */
+      function stopRecordingResources() {
+        clearRecordTimer()
+        startingRef.current = false
+        recordingRef.current = false
+        stoppingRef.current = false
+        const recorder = recorderRef.current
+        recorderRef.current = null
+        if (recorder) {
+          recorder.ondataavailable = null
+          recorder.onstop = null
+          recorder.onerror = null
+          try { if (recorder.state !== 'inactive' && typeof recorder.stop === 'function') recorder.stop() } catch {}
+        }
+        chunksRef.current = []
+        stopStreamTracks()
+      }
+
+      // ---------------------------------------------------------- upload helpers
+      function applyUploadResult(data) {
+        if (!data || typeof data !== 'object') return
+        const piece = typeof data.text === 'string' ? data.text.trim() : ''
+        if (piece.length > 0) {
+          setText((current) => {
+            const trimmed = String(current || '').replace(/\s+$/, '')
+            return trimmed.length === 0 ? piece : `${trimmed}\n${piece}`
+          })
+        }
+        if (data.source && typeof data.source === 'object') {
+          const source = data.source
+          setSources((current) => {
+            const exists = source.blobId && current.some((item) => item && item.blobId === source.blobId && item.kind === source.kind)
+            return exists ? current : current.concat([source])
+          })
+        }
+        const warnings = asArray(data.warnings).map(itemText).filter(Boolean)
+        if (warnings.length > 0) {
+          setUploadNotes((current) => current.concat(warnings))
+          showNotice?.('err', warnings.join('；'))
+        }
+      }
+
+      async function handleFiles(fileList) {
+        const files = Array.from(fileList || []).filter(Boolean)
+        if (files.length === 0 || !aliveRef.current) return
+        if (uploadingRef.current || voiceBusyRef.current) {
+          showNotice?.('err', '正在解析上一批文件，请稍候…')
+          return
+        }
+        if (savingRef.current) {
+          showNotice?.('err', '正在保存，请稍候…')
+          return
+        }
+        if (recordingRef.current || startingRef.current || stoppingRef.current) {
+          showNotice?.('err', '正在录音，请先停止录音再添加文件')
+          return
+        }
+        uploadingRef.current = true
+        setUploading(true)
+        setError('')
+        setUploadNotes([])
+        const targetDate = dateRef.current
+        const failures = []
+        try {
+          for (const file of files) {
+            if (!aliveRef.current) break
+            try {
+              let data
+              if (isAudioFile(file)) {
+                let wav
+                try {
+                  wav = await audioBlobToWav(file)
+                } catch (decodeFailure) {
+                  throw new Error(`音频解码失败（${(decodeFailure && decodeFailure.message) || '格式不受支持'}）`)
+                }
+                if (!aliveRef.current) break
+                const baseName = String(file.name || 'audio').replace(/\.[^.]+$/, '') || 'audio'
+                data = await uploadMemoryBlob(personId, wav, `${baseName}.wav`, 'audio/wav', 'voice', targetDate)
+              } else {
+                data = await uploadMemoryBlob(personId, file, file.name || 'attachment', memoryFileMime(file), 'file', targetDate)
+              }
+              if (!aliveRef.current) break
+              applyUploadResult(data)
+            } catch (failure) {
+              const message = failure && failure.message ? failure.message : String(failure)
+              failures.push(`「${file.name || '未命名文件'}」：${message}`)
+            }
+          }
+        } finally {
+          uploadingRef.current = false
+          if (aliveRef.current) {
+            setUploading(false)
+            if (failures.length > 0) {
+              const summary = failures.join('；')
+              setError(`部分文件处理失败：${summary}`)
+              showNotice?.('err', summary)
+            }
+          }
+        }
+      }
+
+      async function startRecording() {
+        if (startingRef.current || recordingRef.current || stoppingRef.current || voiceBusyRef.current || uploadingRef.current || savingRef.current) return
+        setError('')
+        setUploadNotes([])
+        if (typeof navigator === 'undefined' || !navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+          setError('当前浏览器不支持麦克风录音。请改用「添加文件」上传音频文件，或直接输入文字记录。')
+          showNotice?.('err', '当前浏览器不支持麦克风录音')
+          return
+        }
+        if (typeof MediaRecorder === 'undefined') {
+          setError('当前浏览器不支持录音（缺少 MediaRecorder）。请改用「添加文件」上传音频文件，或直接输入文字记录。')
+          showNotice?.('err', '当前浏览器不支持录音')
+          return
+        }
+        startingRef.current = true
+        setStarting(true)
+        setRecHint('正在准备麦克风…')
+        let stream
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+        } catch (failure) {
+          startingRef.current = false
+          if (!aliveRef.current) return
+          setStarting(false)
+          setRecHint('')
+          const name = failure && (failure.name || failure.code) ? String(failure.name || failure.code) : ''
+          let message
+          if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') message = '没有麦克风权限，无法录音。请在浏览器地址栏允许本页使用麦克风后重试；也可以改用「添加文件」上传音频，或直接输入文字。'
+          else if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'OverconstrainedError') message = '没有检测到可用的麦克风。请连接麦克风后重试，或改用「添加文件」上传音频/直接输入文字。'
+          else if (name === 'NotReadableError' || name === 'TrackStartError') message = '麦克风正被其他程序占用，暂时无法录音。请关闭占用麦克风的程序后重试，或直接输入文字。'
+          else message = `无法开始录音：${(failure && failure.message) || '未知错误'}。可以改用「添加文件」上传音频，或直接输入文字。`
+          setError(message)
+          showNotice?.('err', '无法开始录音')
+          return
+        }
+        if (!aliveRef.current) {
+          startingRef.current = false
+          if (stream && typeof stream.getTracks === 'function') {
+            for (const track of stream.getTracks()) { try { track.stop() } catch {} }
+          }
+          return
+        }
+        const releaseStream = () => {
+          if (stream && typeof stream.getTracks === 'function') {
+            for (const track of stream.getTracks()) { try { track.stop() } catch {} }
+          }
+          if (streamRef.current === stream) streamRef.current = null
+        }
+        let recorder
+        try {
+          const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4']
+          let mimeType = ''
+          if (typeof MediaRecorder.isTypeSupported === 'function') {
+            for (const candidate of candidates) {
+              if (MediaRecorder.isTypeSupported(candidate)) { mimeType = candidate; break }
+            }
+          }
+          recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
+        } catch (failure) {
+          startingRef.current = false
+          releaseStream()
+          if (!aliveRef.current) return
+          setStarting(false)
+          setRecHint('')
+          setError(`无法开始录音：${(failure && failure.message) || '麦克风初始化失败'}。请改用「添加文件」上传音频，或直接输入文字。`)
+          showNotice?.('err', '无法开始录音')
+          return
+        }
+        streamRef.current = stream
+        recorderRef.current = recorder
+        chunksRef.current = []
+        const recorderMime = recorder.mimeType || 'audio/webm'
+        recorder.ondataavailable = (event) => {
+          if (event && event.data && event.data.size > 0) chunksRef.current.push(event.data)
+        }
+        recorder.onerror = (event) => {
+          clearRecordTimer()
+          recordingRef.current = false
+          startingRef.current = false
+          stoppingRef.current = false
+          releaseStream()
+          recorderRef.current = null
+          chunksRef.current = []
+          if (!aliveRef.current) return
+          setRecording(false)
+          setStarting(false)
+          setStopping(false)
+          setRecHint('')
+          setRecSeconds(0)
+          const reason = event && event.error && event.error.message ? event.error.message : '录音过程出错'
+          setError(`录音中断：${reason}。请重试，或直接输入文字记录。`)
+          showNotice?.('err', '录音中断')
+        }
+        recorder.onstop = () => {
+          clearRecordTimer()
+          recordingRef.current = false
+          stoppingRef.current = false
+          releaseStream()
+          if (recorderRef.current === recorder) recorderRef.current = null
+          const chunks = chunksRef.current.slice()
+          chunksRef.current = []
+          if (aliveRef.current) {
+            setRecording(false)
+            setStopping(false)
+            setRecHint('')
+          }
+          void finishRecording(chunks, recorderMime)
+        }
+        try {
+          recorder.start()
+        } catch (failure) {
+          startingRef.current = false
+          releaseStream()
+          recorderRef.current = null
+          chunksRef.current = []
+          if (!aliveRef.current) return
+          setStarting(false)
+          setRecHint('')
+          setError(`无法开始录音：${(failure && failure.message) || '录音启动失败'}。请改用「添加文件」上传音频，或直接输入文字。`)
+          showNotice?.('err', '无法开始录音')
+          return
+        }
+        startingRef.current = false
+        recordingRef.current = true
+        recordStartedRef.current = Date.now()
+        setStarting(false)
+        setRecording(true)
+        setRecSeconds(0)
+        setRecHint('正在录音…再次点击「停止录音」结束（最长 100 秒）')
+        recordTimerRef.current = setInterval(() => {
+          if (!aliveRef.current || !recordingRef.current) return
+          const elapsed = (Date.now() - recordStartedRef.current) / 1000
+          setRecSeconds(Math.min(MEMORY_MAX_RECORD_SECONDS, Math.floor(elapsed)))
+          if (elapsed >= MEMORY_MAX_RECORD_SECONDS) stopRecording()
+        }, 250)
+      }
+
+      function stopRecording() {
+        clearRecordTimer()
+        if (!recordingRef.current) return
+        recordingRef.current = false
+        stoppingRef.current = true
+        const elapsed = recordStartedRef.current > 0 ? Math.min(MEMORY_MAX_RECORD_SECONDS, Math.floor((Date.now() - recordStartedRef.current) / 1000)) : 0
+        setRecording(false)
+        setStopping(true)
+        setRecSeconds(elapsed)
+        setRecHint('正在处理录音…')
+        const recorder = recorderRef.current
+        if (recorder && recorder.state !== 'inactive') {
+          try {
+            recorder.stop()
+          } catch (failure) {
+            stoppingRef.current = false
+            stopStreamTracks()
+            recorderRef.current = null
+            chunksRef.current = []
+            setStopping(false)
+            setRecHint('')
+            if (aliveRef.current) {
+              setError(`停止录音失败：${(failure && failure.message) || '未知错误'}。请重试或直接输入文字。`)
+              showNotice?.('err', '停止录音失败')
+            }
+          }
+        } else {
+          stoppingRef.current = false
+          stopStreamTracks()
+          recorderRef.current = null
+          chunksRef.current = []
+          setStopping(false)
+          setRecHint('')
+        }
+      }
+
+      async function finishRecording(chunks, mimeType) {
+        if (!aliveRef.current) return
+        if (!chunks || chunks.length === 0) {
+          setRecHint('')
+          setError('没有录到声音，请检查麦克风是否被静音后重试，或直接输入文字记录。')
+          showNotice?.('err', '没有录到声音')
+          return
+        }
+        if (voiceBusyRef.current || uploadingRef.current) {
+          setRecHint('')
+          setError('上一段语音或文件还在解析，请稍候再试。')
+          return
+        }
+        voiceBusyRef.current = true
+        setVoiceBusy(true)
+        setRecHint('正在转写语音…')
+        setError('')
+        setUploadNotes([])
+        const targetDate = dateRef.current
+        try {
+          const recordedBlob = new Blob(chunks, { type: mimeType || 'audio/webm' })
+          if (recordedBlob.size === 0) throw new Error('没有录到声音')
+          const wav = await audioBlobToWav(recordedBlob)
+          if (!aliveRef.current) return
+          const uploadData = await uploadMemoryBlob(personId, wav, `voice-${targetDate || 'note'}-${Date.now()}.wav`, 'audio/wav', 'voice', targetDate)
+          if (!aliveRef.current) return
+          applyUploadResult(uploadData)
+          setRecHint('')
+          setRecSeconds(0)
+        } catch (failure) {
+          if (!aliveRef.current) return
+          const message = failure && failure.message ? failure.message : String(failure)
+          setRecHint('')
+          setError(`语音转写失败：${message}。录音没有保存；可以重试，或直接在文本框里输入。`)
+          showNotice?.('err', `语音转写失败：${message}`)
+        } finally {
+          voiceBusyRef.current = false
+          if (aliveRef.current) setVoiceBusy(false)
+        }
+      }
+
+      function handleVoiceClick() {
+        if (recordingRef.current) { stopRecording(); return }
+        if (startingRef.current || stoppingRef.current) return
+        void startRecording()
+      }
+
+      // ---------------------------------------------------------- note helpers
+      function handleDateChange(value) {
+        dateTouchedRef.current = true
+        dateRef.current = value
+        setDate(value)
+      }
+
+      function removeSource(index) {
+        if (savingRef.current || uploadingRef.current || voiceBusyRef.current || recordingRef.current || stoppingRef.current) return
+        setSources((current) => current.filter((_item, position) => position !== index))
+      }
+
+      async function applyMutationState(state) {
+        let applied = false
+        if (state && typeof props.onState === 'function') applied = props.onState(state) === true
+        if (!applied) {
+          try { await props.onRefresh?.() } catch {}
+        }
+      }
+
+      async function saveMemory() {
+        if (savingRef.current) return
+        if (uploadingRef.current || voiceBusyRef.current) {
+          showNotice?.('err', '请等待文件解析或语音转写完成后再保存')
+          return
+        }
+        if (recordingRef.current || startingRef.current || stoppingRef.current) {
+          showNotice?.('err', '请先停止录音，等待转写完成后再保存')
+          return
+        }
+        const cleaned = text.trim()
+        if (cleaned.length === 0 && sources.length === 0) {
+          setError('请先写下要记录的内容，或添加文件/录音后再保存')
+          return
+        }
+        savingRef.current = true
+        setSaving(true)
+        setError('')
+        const payload = { personId, text: cleaned, sources, ...(date ? { date } : {}) }
+        try {
+          const data = await api('memory.capture', payload)
+          if (!aliveRef.current) return
+          setText('')
+          setSources([])
+          setUploadNotes([])
+          setError('')
+          searchSeqRef.current += 1
+          setQuery('')
+          setCategory('')
+          setResults(null)
+          setSearching(false)
+          setSearchError('')
+          showNotice?.('ok', '已记入长期记忆')
+          await applyMutationState(data && data.state)
+        } catch (failure) {
+          if (!aliveRef.current) return
+          const message = failure && failure.message ? failure.message : String(failure)
+          setError(`保存失败：${message}`)
+          showNotice?.('err', `保存失败：${message}`)
+        } finally {
+          savingRef.current = false
+          if (aliveRef.current) setSaving(false)
+        }
+      }
+
+      // --------------------------------------------------------- search helpers
+      async function runSearch(nextQuery, nextCategory) {
+        const q = String(nextQuery === undefined ? '' : nextQuery).trim()
+        const cat = String(nextCategory === undefined ? '' : nextCategory)
+        const seq = searchSeqRef.current + 1
+        searchSeqRef.current = seq
+        if (q.length === 0 && cat.length === 0) {
+          setSearching(false)
+          setSearchError('')
+          setResults(null)
+          return
+        }
+        setSearching(true)
+        setSearchError('')
+        try {
+          const payload = { personId, query: q, ...(cat ? { category: cat } : {}) }
+          const data = await api('memory.search', payload)
+          if (!aliveRef.current || seq !== searchSeqRef.current) return
+          const events = asArray(data && data.events)
+          const total = Number(data && data.total)
+          setResults({ events, total: Number.isFinite(total) ? total : events.length, query: (data && data.query) || q, category: cat })
+        } catch (failure) {
+          if (!aliveRef.current || seq !== searchSeqRef.current) return
+          const message = failure && failure.message ? failure.message : String(failure)
+          setSearchError(message)
+          showNotice?.('err', `搜索失败：${message}`)
+        } finally {
+          if (aliveRef.current && seq === searchSeqRef.current) setSearching(false)
+        }
+      }
+
+      function handleSearchSubmit(event) {
+        event.preventDefault()
+        void runSearch(query, category)
+      }
+
+      function clearSearch() {
+        searchSeqRef.current += 1
+        setQuery('')
+        setCategory('')
+        setSearchError('')
+        setSearching(false)
+        setResults(null)
+      }
+
+      async function refreshTimeline() {
+        if (refreshing) return
+        setRefreshing(true)
+        try {
+          try { await props.onRefresh?.() } catch {}
+          if (results !== null && aliveRef.current) await runSearch(query, category)
+        } finally {
+          if (aliveRef.current) setRefreshing(false)
+        }
+      }
+
+      // --------------------------------------------------- edit / delete / export
+      async function saveEdit(patch) {
+        const target = editEvent
+        if (!target) return
+        const data = await api('memory.update', { personId, eventId: target.id, patch })
+        if (!aliveRef.current) return
+        setEditEvent(null)
+        showNotice?.('ok', '记忆已更新')
+        await applyMutationState(data && data.state)
+        if (results !== null && aliveRef.current) await runSearch(query, category)
+      }
+
+      function askDelete(event) {
+        setDeleteError('')
+        setDeleteTarget(event)
+      }
+
+      async function confirmDelete() {
+        const target = deleteTarget
+        if (!target || deleteBusyRef.current) return
+        deleteBusyRef.current = true
+        setDeleteBusy(true)
+        setDeleteError('')
+        try {
+          const data = await api('memory.delete', { personId, eventId: target.id })
+          if (!aliveRef.current) return
+          setDeleteTarget(null)
+          showNotice?.('ok', '记忆已删除')
+          await applyMutationState(data && data.state)
+          if (results !== null && aliveRef.current) await runSearch(query, category)
+        } catch (failure) {
+          if (!aliveRef.current) return
+          const message = failure && failure.message ? failure.message : String(failure)
+          setDeleteError(message)
+          showNotice?.('err', `删除失败：${message}`)
+        } finally {
+          deleteBusyRef.current = false
+          if (aliveRef.current) setDeleteBusy(false)
+        }
+      }
+
+      async function exportMemory() {
+        if (exporting) return
+        setExporting(true)
+        try {
+          const data = await api('memory.export', { personId })
+          const markdown = data && typeof data.markdown === 'string' ? data.markdown : ''
+          if (markdown.length === 0) throw new Error('导出内容为空')
+          if (typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+            throw new Error('当前环境不支持文件下载')
+          }
+          const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
+          const url = URL.createObjectURL(blob)
+          const anchor = document.createElement('a')
+          anchor.href = url
+          anchor.download = `health-memory-${personId}.md`
+          anchor.style.display = 'none'
+          document.body.appendChild(anchor)
+          anchor.click()
+          anchor.remove()
+          setTimeout(() => { try { URL.revokeObjectURL(url) } catch {} }, 2000)
+          showNotice?.('ok', '已导出长期记忆 Markdown')
+        } catch (failure) {
+          if (!aliveRef.current) return
+          const message = failure && failure.message ? failure.message : String(failure)
+          showNotice?.('err', `导出失败：${message}`)
+        } finally {
+          if (aliveRef.current) setExporting(false)
+        }
+      }
+
+      // ------------------------------------------------------------ drag & drop
+      function handleDragEnter(event) {
+        if (!dragHasFiles(event)) return
+        event.preventDefault()
+        event.stopPropagation()
+        dragDepthRef.current += 1
+        setDragOver(true)
+      }
+
+      function handleDragOver(event) {
+        if (!dragHasFiles(event)) return
+        event.preventDefault()
+        event.stopPropagation()
+        if (event.dataTransfer) {
+          try { event.dataTransfer.dropEffect = 'copy' } catch {}
+        }
+        setDragOver(true)
+      }
+
+      function handleDragLeave(event) {
+        if (!dragHasFiles(event)) return
+        event.preventDefault()
+        event.stopPropagation()
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+        if (dragDepthRef.current === 0) setDragOver(false)
+      }
+
+      function handleDrop(event) {
+        if (!dragHasFiles(event)) return
+        event.preventDefault()
+        event.stopPropagation()
+        dragDepthRef.current = 0
+        setDragOver(false)
+        const files = event.dataTransfer && event.dataTransfer.files ? Array.from(event.dataTransfer.files) : []
+        if (files.length > 0) void handleFiles(files)
+      }
+
+      function resetDrag() {
+        dragDepthRef.current = 0
+        setDragOver(false)
+      }
+
+      if (!memory) {
+        return h('div', { style: S.card },
+          memoryError
+            ? h('div', null,
+              h('div', { role: 'alert', style: { color: C.err, fontSize: 13, marginBottom: 8, whiteSpace: 'pre-wrap' } }, `长期记忆加载失败：${memoryError}`),
+              h('div', { style: Object.assign({}, S.muted, { marginBottom: 10 }) }, '请确认插件服务已更新并正在运行；如果刚保存过记录，可以稍后重试。'),
+              h(Button, { onClick: () => { void props.onRefresh?.() } }, '重新加载'))
+            : h('div', { style: S.muted }, '正在加载长期记忆…'))
+      }
+
+      const categories = Array.isArray(memory.categories) && memory.categories.length > 0
+        ? memory.categories
+        : Object.keys(MEMORY_CATEGORY_LABELS).map((key) => ({ key, label: MEMORY_CATEGORY_LABELS[key] }))
+      const stats = memory.stats && typeof memory.stats === 'object' ? memory.stats : {}
+      const timelineEvents = asArray(memory.events)
+      const activeEvents = results !== null ? asArray(results.events) : timelineEvents
+      const shownEvents = activeEvents.slice(0, MEMORY_TIMELINE_LIMIT)
+      const groups = groupEventsByDate(shownEvents)
+      const searchingFirst = searching && results === null
+      const listEvents = searchingFirst ? [] : shownEvents
+      const listGroups = searchingFirst ? [] : groups
+      const timelineTotal = Number.isFinite(Number(stats.total)) ? Number(stats.total) : timelineEvents.length
+      const displayTotal = results !== null ? results.total : timelineTotal
+      const hasFilter = query.trim().length > 0 || category.length > 0
+      const busyForActions = saving || uploading || voiceBusy
+      const voiceStatus = starting ? '正在准备麦克风…'
+        : stopping ? '正在处理录音…'
+          : recording ? `正在录音 ${formatClock(recSeconds)} / ${MEMORY_MAX_RECORD_SECONDS} 秒（再次点击「停止录音」结束）`
+            : voiceBusy ? (recHint || '正在转写语音…')
+              : recHint
+      const voiceLabel = starting ? '准备麦克风…' : stopping ? '处理录音…' : recording ? `停止录音 ${formatClock(recSeconds)}` : voiceBusy ? '正在转写…' : '语音记录'
+      const countText = searching ? '搜索中…' : results !== null ? `找到 ${displayTotal} 条` : `共 ${displayTotal} 条记忆`
+
+      return h('div', null,
+        memoryError ? h('div', { style: Object.assign({}, S.warnBox, { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }) },
+          h('span', { style: { flex: '1 1 200px' } }, `刷新失败：${memoryError}。当前显示的是上次加载的结果。`),
+          h(Button, { small: true, onClick: () => { void props.onRefresh?.() } }, '重新加载')) : null,
+        h('div', {
+          style: Object.assign({}, S.card, {
+            border: `1px ${dragOver ? 'solid' : 'dashed'} ${dragOver ? C.brand : C.border}`,
+            background: dragOver ? `color-mix(in srgb, ${C.brand} 7%, ${C.layer})` : C.layer,
+            transition: 'border-color 120ms ease, background 120ms ease',
+          }),
+          onDragEnter: handleDragEnter,
+          onDragOver: handleDragOver,
+          onDragLeave: handleDragLeave,
+          onDrop: handleDrop,
+          onDragEnd: resetDrag,
+        },
+          h('div', { style: S.cardHead },
+            h('div', { style: S.cardTitle }, '记一笔'),
+            h('span', { style: S.muted }, '记录症状、用药、医生的话、检查或手环数据；保存后立即进入长期记忆')),
+          h('textarea', {
+            style: Object.assign({}, S.input, { minHeight: 96, resize: 'vertical', lineHeight: 1.6 }),
+            value: text,
+            placeholder: '今天哪里不舒服？吃了什么药？医生说了什么？…',
+            'aria-label': '快速记录内容',
+            disabled: saving,
+            onChange: (event) => setText(event.target.value),
+          }),
+          dragOver
+            ? h('div', { style: { marginTop: 6, fontSize: 12, color: C.brand, fontWeight: 600 } }, '松开即可添加到记忆（PDF、图片、文本或音频；音频会转成文字后加入）')
+            : h('div', { style: { marginTop: 6, fontSize: 11, color: C.sub } }, '也可以把 PDF、图片、文本或音频文件拖到这张卡片，或点击「添加文件」；音频会转写为文字并保留原始文件。'),
+          sources.length > 0 ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8, alignItems: 'center' } },
+            h('span', { style: { fontSize: 11, color: C.sub } }, `已添加附件（${sources.length}）：`),
+            sources.map((source, index) => {
+              const label = `${sourceKindLabel(source.kind)} · ${source.fileName || '附件'}`
+              const link = source.blobId
+                ? h('a', {
+                  href: memoryFileUrl(personId, source.blobId), target: '_blank', rel: 'noreferrer',
+                  title: `${source.fileName || '附件'}（在新窗口打开原始附件）`,
+                  style: { color: 'inherit', textDecoration: 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 260 },
+                }, label)
+                : h('span', { title: label, style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 260 } }, label)
+              return h('span', { key: source.blobId || `${source.kind || 's'}-${index}`, style: Object.assign({}, S.chip('brand'), { gap: 4, paddingRight: 3 }) },
+                link,
+                h('button', {
+                  type: 'button', title: '移除这个附件', 'aria-label': `移除附件 ${source.fileName || ''}`,
+                  disabled: busyForActions || recording || starting || stopping,
+                  style: { border: 'none', background: 'transparent', color: 'inherit', cursor: busyForActions || recording || starting || stopping ? 'default' : 'pointer', padding: '0 2px', font: 'inherit', fontSize: 13, lineHeight: 1 },
+                  onClick: () => removeSource(index),
+                }, '×'))
+            })) : null,
+          uploadNotes.length > 0 ? h('div', { style: Object.assign({}, S.warnBox, { marginTop: 8, marginBottom: 0 }) },
+            h('div', { style: { fontWeight: 600, marginBottom: 2 } }, '附件解析提示'),
+            uploadNotes.map((note, index) => h('div', { key: String(index), style: { whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, `· ${note}`))) : null,
+          h('div', { style: { display: 'flex', alignItems: 'flex-end', gap: 8, flexWrap: 'wrap', marginTop: 10 } },
+            h('div', { style: { width: 154 } }, h(Field, { label: '日期' }, h(TextInput, { type: 'date', value: date, onChange: handleDateChange }))),
+            h(Button, { onClick: () => { if (!busyForActions && !recording && !starting && !stopping) fileInputRef.current?.click() }, disabled: busyForActions || recording || starting || stopping }, uploading ? '正在解析…' : '添加文件'),
+            h(Button, { onClick: handleVoiceClick, disabled: starting || stopping || voiceBusy || uploading || saving }, voiceLabel),
+            h('div', { style: { flex: 1, minWidth: 8 } }),
+            h(Button, { kind: 'primary', onClick: () => { void saveMemory() }, disabled: saving || uploading || voiceBusy || recording || starting || stopping || (!text.trim() && sources.length === 0) }, saving ? '保存中…' : '保存到记忆库')),
+          h('input', {
+            ref: fileInputRef, type: 'file', multiple: true,
+            accept: '.pdf,image/*,.txt,.md,.csv,.json,audio/*,.wav,.mp3,.m4a,.webm,.ogg,.flac',
+            style: { display: 'none' },
+            onChange: (event) => {
+              const picked = event.target.files ? Array.from(event.target.files) : []
+              event.target.value = ''
+              if (picked.length > 0) void handleFiles(picked)
+            },
+          }),
+          voiceStatus ? h('div', { role: 'status', 'aria-live': 'polite', style: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, fontSize: 12, color: recording ? C.err : C.sub, flexWrap: 'wrap' } },
+            recording ? h('span', { 'aria-hidden': true, style: { width: 8, height: 8, borderRadius: 8, background: C.err, display: 'inline-block' } }) : null,
+            h('span', null, voiceStatus)) : null,
+          uploading ? h('div', { role: 'status', style: { marginTop: 8, fontSize: 12, color: C.sub } }, '正在解析文件，请稍候…（较大的 PDF/图片/语音可能需要一点时间）') : null,
+          error ? h('div', { role: 'alert', style: { color: C.err, fontSize: 12, marginTop: 8, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, error) : null),
+        h('div', { style: S.card },
+          h('div', { style: S.cardHead },
+            h('div', null,
+              h('div', { style: S.cardTitle }, '记忆时间线'),
+              h('div', { style: S.muted }, [countText, stats.lastEventDate ? `最近记录 ${stats.lastEventDate}` : '', Number(stats.blobCount) > 0 ? `附件 ${stats.blobCount} 个` : ''].filter(Boolean).join(' · '))),
+            h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+              h(Button, { small: true, onClick: () => { void refreshTimeline() }, disabled: refreshing || saving || deleteBusy }, refreshing ? '刷新中…' : '刷新'),
+              h(Button, { small: true, onClick: () => { void exportMemory() }, disabled: exporting }, exporting ? '导出中…' : '导出 Markdown'))),
+          h('form', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }, onSubmit: handleSearchSubmit },
+            h('input', {
+              style: Object.assign({}, S.input, { flex: '1 1 200px', minWidth: 140 }),
+              type: 'search', value: query, 'aria-label': '搜索长期记忆',
+              placeholder: '搜索记忆，例如「头痛」「二甲双胍」「医生说过什么」',
+              onChange: (event) => setQuery(event.target.value),
+            }),
+            h('select', {
+              style: Object.assign({}, S.input, { width: 'auto', minWidth: 118 }),
+              value: category, 'aria-label': '按类型筛选',
+              onChange: (event) => {
+                const value = event.target.value
+                setCategory(value)
+                void runSearch(query, value)
+              },
+            },
+              h('option', { value: '' }, '全部类型'),
+              categories.map((item) => h('option', { key: item.key, value: item.key }, item.label || MEMORY_CATEGORY_LABELS[item.key] || item.key))),
+            h(Button, { kind: 'primary', small: true, onClick: () => { void runSearch(query, category) }, disabled: searching }, searching ? '搜索中…' : '搜索'),
+            hasFilter || results !== null ? h(Button, { small: true, onClick: clearSearch, disabled: searching }, '清空') : null),
+          searchError ? h('div', { role: 'alert', style: { color: C.err, fontSize: 12, marginBottom: 8, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, `搜索失败：${searchError}`) : null,
+          listEvents.length === 0
+            ? (searchingFirst
+              ? h('div', { style: { padding: '28px 12px', textAlign: 'center', color: C.sub, fontSize: 12 } }, '正在搜索…')
+              : results !== null
+                ? h('div', { style: S.empty },
+                  h('div', null, `没有找到${results.query ? `与「${results.query}」相关的` : '符合条件的'}记忆。`),
+                  h('div', { style: { marginTop: 6 } }, '试试换个关键词、放宽类型筛选，或清空筛选查看全部时间线。'))
+                : h('div', { style: S.empty },
+                  h('div', null, '还没有长期记忆记录。'),
+                  h('div', { style: { marginTop: 6 } }, '在上方记下今天的症状、用药或医生的话，也可以把体检报告、截图或一段语音拖进来；保存后会出现在这里，并自动用于评估可能的方向。')))
+            : listGroups.map((group) => h('div', { key: group.date },
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, margin: '12px 0 6px' } },
+                h('strong', { style: { fontSize: 13 } }, group.date),
+                h('span', { style: S.muted }, `${group.events.length} 条`),
+                h('span', { 'aria-hidden': true, style: { flex: 1, height: 1, background: C.border, minWidth: 12 } })),
+              group.events.map((event) => h(MemoryEventCard, {
+                key: event.id || `${group.date}-${event.createdAt || ''}-${event.title || ''}`,
+                event, personId, categories,
+                busy: saving || deleteBusy,
+                onEdit: (item) => setEditEvent(item),
+                onDelete: (item) => askDelete(item),
+              })))),
+          !searchingFirst && listEvents.length > 0 && listEvents.length < displayTotal
+            ? h('div', { style: Object.assign({}, S.muted, { marginTop: 8 }) }, `仅显示前 ${listEvents.length} 条，共 ${displayTotal} 条；可用搜索或类型筛选查找更早的记录。`)
+            : null),
+        editEvent ? h(MemoryEditDialog, {
+          event: editEvent,
+          categories,
+          onClose: () => setEditEvent(null),
+          onSave: saveEdit,
+        }) : null,
+        deleteTarget ? h(Modal, {
+          title: '删除记忆',
+          onClose: () => { if (!deleteBusyRef.current) { setDeleteTarget(null); setDeleteError('') } },
+        },
+          h('div', { style: { fontSize: 13, marginBottom: 8, wordBreak: 'break-word' } }, `确定删除 ${deleteTarget.date || ''} 的这条记忆「${deleteTarget.title || '未命名'}」吗？`),
+          h('div', { style: Object.assign({}, S.muted, { marginBottom: 8 }) }, '删除后会从时间线和检索中移除，相关附件也不再关联；该操作不可恢复。删除后后台会基于剩余记录重新评估可能的方向。'),
+          deleteError ? h('div', { role: 'alert', style: { color: C.err, fontSize: 12, marginBottom: 8, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, `删除失败：${deleteError}`) : null,
+          h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8 } },
+            h(Button, { onClick: () => { if (!deleteBusyRef.current) { setDeleteTarget(null); setDeleteError('') } }, disabled: deleteBusy }, '取消'),
+            h(Button, { kind: 'danger', onClick: () => { void confirmDelete() }, disabled: deleteBusy }, deleteBusy ? '删除中…' : '确认删除'))) : null)
+    }
+
     function HealthPanel() {
       const [view, setView] = useState({ status: 'loading', people: [], dataDir: '', today: '', model: undefined, error: '' })
       const [selectedId, setSelectedId] = useState(null)
@@ -983,7 +2549,10 @@ window.__ModuleLoader__.load({
       const [dialog, setDialog] = useState(null)
       const [draft, setDraft] = useState(null)
       const [confirm, setConfirm] = useState(null)
+      const [memory, setMemory] = useState(null)
+      const [memoryError, setMemoryError] = useState('')
       const noticeTimer = useRef(null)
+      const memoryRequestRef = useRef(0)
 
       const showNotice = useCallback((kind, text) => {
         setNotice({ kind, text })
@@ -1016,6 +2585,41 @@ window.__ModuleLoader__.load({
         }
       }, [showNotice])
 
+      // Long-term memory is isolated per member: every response is checked
+      // against the latest request so a slow reply for an earlier member can
+      // never write into the newly selected member's panel.
+      const loadMemory = useCallback(async (personId) => {
+        if (!personId) {
+          memoryRequestRef.current += 1
+          setMemory(null)
+          setMemoryError('')
+          return null
+        }
+        const seq = memoryRequestRef.current + 1
+        memoryRequestRef.current = seq
+        try {
+          const data = await api('memory.state', { personId })
+          if (seq !== memoryRequestRef.current) return null
+          setMemory(data || null)
+          setMemoryError('')
+          return data
+        } catch (error) {
+          if (seq !== memoryRequestRef.current) return null
+          setMemoryError((error && error.message) || String(error))
+          return null
+        }
+      }, [])
+
+      /** Apply a state returned by a mutation (capture/update/delete/refresh/feedback) directly. */
+      const applyMemoryState = useCallback((nextState, personId) => {
+        if (!nextState || typeof nextState !== 'object' || !personId) return false
+        if (nextState.personId && nextState.personId !== personId) return false
+        memoryRequestRef.current += 1
+        setMemory(nextState)
+        setMemoryError('')
+        return true
+      }, [])
+
       useEffect(() => {
         loadState().then((data) => {
           setSelectedId((current) => current || (data && data.people.length > 0 ? data.people[0].id : null))
@@ -1027,11 +2631,40 @@ window.__ModuleLoader__.load({
         loadDetail(selectedId)
       }, [selectedId, loadDetail])
 
+      useEffect(() => {
+        memoryRequestRef.current += 1
+        setMemory(null)
+        setMemoryError('')
+        if (!selectedId) return
+        void loadMemory(selectedId)
+      }, [selectedId, loadMemory])
+
+      // Poll while a background evaluation is queued/running. The interval is
+      // recreated only when the status or member changes; an in-flight flag
+      // keeps consecutive ticks from overlapping and the cleanup stops it when
+      // the member switches or the panel unmounts.
+      const memoryOwner = memory && (!memory.personId || memory.personId === selectedId) ? memory : null
+      const analysisStatus = memoryOwner && memoryOwner.analysis && typeof memoryOwner.analysis === 'object' ? memoryOwner.analysis.status : ''
+      useEffect(() => {
+        if (!selectedId || (analysisStatus !== 'pending' && analysisStatus !== 'running')) return
+        let cancelled = false
+        let inFlight = false
+        const timer = setInterval(() => {
+          if (cancelled || inFlight) return
+          inFlight = true
+          Promise.resolve(loadMemory(selectedId)).catch(() => {}).finally(() => { inFlight = false })
+        }, 1500)
+        return () => {
+          cancelled = true
+          clearInterval(timer)
+        }
+      }, [selectedId, analysisStatus, loadMemory])
+
       const refreshAll = useCallback(async () => {
         const data = await loadState()
-        if (selectedId) await loadDetail(selectedId)
+        if (selectedId) await Promise.all([loadDetail(selectedId), loadMemory(selectedId)])
         return data
-      }, [loadState, loadDetail, selectedId])
+      }, [loadState, loadDetail, loadMemory, selectedId])
 
       const createPerson = async (form) => {
         const data = await api('person.create', form)
@@ -1128,6 +2761,15 @@ window.__ModuleLoader__.load({
       const person = detail && detail.person
       const advice = detail && detail.advice
       const modelText = view.model && view.model.model ? `${view.model.provider} / ${view.model.model}${view.model.imageSupported === false ? '（不支持图片）' : ''}` : view.model && view.model.error ? view.model.error : '—'
+      const scopedMemory = memory && (!memory.personId || memory.personId === (person && person.id)) ? memory : null
+      const visibleAlerts = scopedMemory ? asArray(scopedMemory.alerts).filter((alert) => alert && typeof alert === 'object') : []
+      const tabs = [
+        ['overview', '概览'],
+        ['memory', '长期记忆'],
+        ['hypotheses', '可能的问题'],
+        ['history', '历史记录'],
+        ['advice', '健康建议'],
+      ]
 
       return h('div', { style: S.page },
         h(MemberList, {
@@ -1156,13 +2798,35 @@ window.__ModuleLoader__.load({
               h(Button, { small: true, onClick: () => { refreshAll().then(() => showNotice('ok', '已刷新')).catch((error) => showNotice('err', error.message)) } }, '刷新'))),
           view.error ? h('div', { style: Object.assign({}, S.warnBox, { margin: '10px 24px 0' }) }, `无法连接插件服务：${view.error}`) : null,
           person ? h('div', { style: S.tabs },
-            [['overview', '概览'], ['history', '历史记录'], ['advice', '健康建议']].map(([key, label]) => h('button', { key, type: 'button', style: S.tab(tab === key), onClick: () => setTab(key) }, label))) : null,
+            tabs.map(([key, label]) => h('button', { key, type: 'button', style: S.tab(tab === key), onClick: () => setTab(key) }, label))) : null,
           h('div', { style: S.scroll },
             h('div', { style: S.content },
               !person ? h('div', { style: S.empty }, view.status === 'loading' ? '加载中…' : '先在左侧添加一个成员，或选择已有成员。')
-                : tab === 'overview' ? h(OverviewTab, { detail, advice, onOpenTab: setTab })
-                  : tab === 'history' ? h(HistoryTab, { detail, onRefresh: refreshAll, onDeleteRecord: deleteRecord, onBusy: setBusyText, onError: (text) => showNotice('err', text) })
-                    : h(AdviceTab, { advice, onRegenerate: regenerate, busy: busyText.length > 0 })))),
+                : h(React.Fragment, null,
+                  visibleAlerts.length > 0 ? h(AlertsBanner, { alerts: visibleAlerts }) : null,
+                  tab === 'overview' ? h(OverviewTab, { detail, advice, onOpenTab: setTab })
+                    : tab === 'memory' ? h(MemoryTab, {
+                      key: person.id,
+                      personId: person.id,
+                      memory: scopedMemory,
+                      memoryError,
+                      today: view.today || '',
+                      onRefresh: () => loadMemory(person.id),
+                      onState: (state) => applyMemoryState(state, person.id),
+                      showNotice,
+                    })
+                      : tab === 'hypotheses' ? h(HypothesesTab, {
+                        key: person.id,
+                        personId: person.id,
+                        memory: scopedMemory,
+                        memoryError,
+                        onRefresh: () => loadMemory(person.id),
+                        onState: (state) => applyMemoryState(state, person.id),
+                        showNotice,
+                        globalAlerts: true,
+                      })
+                        : tab === 'history' ? h(HistoryTab, { detail, onRefresh: refreshAll, onDeleteRecord: deleteRecord, onBusy: setBusyText, onError: (text) => showNotice('err', text) })
+                          : h(AdviceTab, { advice, onRegenerate: regenerate, busy: busyText.length > 0 }))))),
         dialog === 'person-create' ? h(PersonForm, { onClose: () => setDialog(null), onSubmit: createPerson }) : null,
         dialog === 'person-edit' && person ? h(PersonForm, { initial: person, onClose: () => setDialog(null), onSubmit: updatePerson }) : null,
         dialog === 'daily' && person ? h(DailyForm, { today: view.today, onClose: () => setDialog(null), onSubmit: saveDaily }) : null,
