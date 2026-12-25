@@ -7,11 +7,13 @@
 - **长期健康记忆库**：把不舒服、吃了什么药、医生说过什么、检查与生活习惯等日常信息持续记下来；支持文字、文件拖放/选择（PDF/图片/文本）、浏览器录音/音频转写。每条记忆都能追溯原文与原始附件，按成员隔离保存。
 - **可能的问题（实时推断）**：每次新增记忆、日常记录或体检记录后，先用本地确定性规则检查紧急信号（如胸痛伴出汗、卒中征象、呼吸困难等），再在后台结合长期记忆生成**风险假设**：可能的方向、紧急度、支持/反证、缺失信息、下一步检查/就医建议，以及需要警惕的严重情况。**不是诊断，不荐药，不替代医生。**
 - **每次更新后推送一次《长寿管理》建议**：基于内置的 12 个身体系统 + 三级监测体系，输出系统评估、健康风险、饮食、健身和补充监测建议。
+- **深度分析（Agent 模式，可选）**：快速结果信息不足、证据冲突或涉及多项需要尽快评估的方向时，可手动发起一次只读 Agent 深度复核；在独立会话中多步检索完整记录与长期记忆、交叉核对证据，输出独立保存的风险假设与建议，并展示证据→结论关系图、风险分层、证据时间线、12 系统矩阵和可追溯的分析步骤。不自动触发、不覆盖快速结果、不写健康库。
 - **聊天里也能用**：注册了一组 `health_*` 工具，可以直接让 Agent 记录/召回长期记忆、查看风险假设、记录、查看趋势、导入并确认体检报告。
 
 > ⚠️ 本插件是健康管理辅助工具，所有风险提示/建议仅供健康管理参考，**不能替代医生诊断或处方**。出现急症或危险信号时请立即联系急救（中国大陆 120）或前往急诊。
 
 > 版本说明：
+> - `v0.4.0`：新增「深度分析（Agent 模式）」——只读 DSH Agent 独立会话、多步证据检索与校验、独立结果存档与可视化界面；快速通道与急症规则不变。
 > - `v0.3.2`：PDF 渲染改为内置 PDFium（无需安装 Poppler/Ghostscript），支持识别 PDF 全部页面（超过 20 页自动分批识别、去重合并）；修复保存体检记录后自动生成健康建议因模型超时/瞬时失败或输出上限而未写入的问题；修复 `health_*` 工具在成员暂无记录时输出被 Host 拒绝的问题。
 > - `v0.3.1` 为合并发布版，包含原计划 `v0.2.0` 的长期记忆核心（文字/文件/语音、检索、工具与界面）和 `v0.3.0` 的实时推断（确定性急症规则 + 后台 LLM 风险假设与反馈），并合入真实安装联调中修复的问题（含网关 `x-opencode-session` 路由、否定语义误报等）。
 
@@ -24,6 +26,7 @@
 └── p_xxxxxxxxxx/              ← 每位成员一个文件夹
     ├── health.json            ← 基本资料 + records + advices
     ├── reports/               ← 归档的原始体检报告（PDF/图片）
+    ├── deep-analysis/         ← 新增：深度分析独立结果（index.json + d_*.json）
     └── memory/                ← 长期健康记忆
         ├── events.jsonl       ← 追加式事实源（原文、标签、测量值、来源；含修订/删除墓碑）
         ├── hypotheses.json    ← 风险假设、预警与后台分析状态（派生缓存，可重建）
@@ -75,11 +78,26 @@ dsh plugin --profile desktop remove dsh-plugin-health-manager
       sttLanguage: 'zh'
       hypothesisDebounceMs: 1500
       maxAutoHypotheses: 5
+    deepAnalysis:
+      enabled: true             # 是否启用「深度分析（Agent 模式）」；仅用户手动触发才调用模型
+      provider: ''              # 留空跟随当前默认模型（或顶层 provider/model 覆盖）
+      model: ''
+      maxSteps: 6               # 最多模型请求步数（含最终提交）
+      maxToolCalls: 10          # 最多只读工具调用次数
+      timeLimitMs: 120000       # 单次深度分析总超时（毫秒）
+      softWarnMs: 90000         # UI 提示接近时间上限
+      toolTimeoutMs: 15000
+      maxToolOutputChars: 6000
+      maxToolOutputCharsTotal: 40000
+      maxOutputTokens: 8000
+      maxRetained: 10           # 每名成员保留最近多少份深度分析
+      maxConcurrentRuns: 2      # 全局同时进行的深度分析上限（每成员仍限 1 个）
 ```
 
 - 文本/附件默认只保存在本机 `dataDir`；识别、语音转写和风险假设会调用当前 DSH 已配置的模型与语音服务（可能为云端，取决于你的 DSH 设置），只发送本次所需内容/相关记忆片段。
 - 未启用 DSH 语音服务（Voice input）时，录音/音频上传会提示无法转写；仍可手动输入文字。当前 profile 已启用官方 Voice input。
 - `memory.inference: false` 时不调用模型做风险假设；本地急症规则仍然生效，手动保存记忆仍可用。
+- `deepAnalysis` 的只读 Agent 运行需要当前 profile 提供 DSH `agents` 服务；缺失时会禁用该功能并说明原因。深度分析默认跟随当前默认模型，若所选模型不支持工具调用会给出错误提示，可在 `deepAnalysis.provider/model` 单独指定支持工具调用的模型。
 
 ## 使用：长期记忆与「可能的问题」
 
@@ -92,6 +110,33 @@ dsh plugin --profile desktop remove dsh-plugin-health-manager
 5. **导出**：长期记忆页可导出 Markdown；原始附件在 `memory/blobs/`。
 
 > 紧急规则是确定性筛查，宁可提示就医也不漏掉危险信号；它不能排除疾病。风险假设由模型基于你记录的内容生成，可能不完整或出错，**必须由医生判断**。
+
+## 使用：深度分析（Agent 模式）
+
+「可能的问题」「健康建议」等快速结果继续自动更新，不经过 Agent 循环。深度分析是**用户主动触发**的增强复核，位于「深度分析」tab：
+
+1. 在「可能的问题」或「健康建议」点击 `[✦ 深度分析]`，或在出现升级提示（证据冲突、多条 urgent 假设、信息不足且仍有可核对资料等）时点击「深度分析（Agent 模式）」。
+2. 核对确认框中的成员、分析范围、当前模型、预计耗时（约 30–120 秒，会多次调用模型）与只读说明后点击「开始分析」；也可在「深度分析」tab 的空状态开始。
+3. 运行中可看到证据快照、当前步骤/工具调用、已用时间与上限；可随时「停止分析」，可切换到其他 tab 或成员，后台完成的结果会保留。达到步数、工具调用或时间上限时会自动停止并给出原因。
+4. 完成后在「深度分析」tab 查看独立结果：
+   - **结论摘要与风险分层**：总体风险、关注系统数、与快速结果的证据覆盖对比、按紧急度分层的假设计数；
+   - **证据如何支撑结论**：证据→结论关系图（支持实线 / 反证虚线 / 建议引用细线）及可切换的列表视图；点击证据可看原文引用、来源和关联结论；
+   - **证据时间线**：本次分析涉及资料的时间分布（被引用证据有外环标记）；
+   - **长寿系统关注矩阵**：12 个框架系统的关注/正常/数据不足/未涉及状态；
+   - **可能的问题与健康建议**：只读复核结论；每条数据性建议可点击引用回看证据；
+   - **分析过程**：模型、步数、耗时、独立会话与只读工具调用摘要（不展示模型内部思维链）。
+5. 历史分析保留在「历史分析」抽屉（每成员默认保留最近 10 份）；分析后资料有更新会标记「已过期」，可一键基于最新资料重新分析。
+
+> 深度分析同样**不是诊断**，不能替代医生面诊；不得据此自行调整用药或停药。出现胸痛、呼吸困难、意识改变、严重过敏等急症，请立即拨打 120 或前往急诊，不要等待分析结果。本地急症规则提示始终独立置顶，不会被深度结果覆盖或弱化。
+
+### 边界与数据
+
+- **只读**：深度 Agent 只装配 5 个只读查询工具（基线概况、记录列表/详情、记忆检索、趋势）和 1 个结果提交工具；`agentCtx.tools.restrict({ allow: [] })` 会移除所有继承工具，不暴露写库工具、文件、Shell、Web、CUA 或 `run_code`。工具服务端绑定当前成员，不能查询其他成员。
+- **冻结证据快照**：分析开始时生成去标识化（成员姓名→“成员”）的证据快照；本次运行的工具只读取该快照，结果用快照哈希判断是否过期。分析期间新增数据不会导致引用漂移。
+- **强制预算**：DSH agent loop 本身没有内置步数预算，插件通过 `agent/pre-step` 监听、工具计数、墙钟定时器与 `agent.cancel()` 强制限制；默认 6 步 / 10 次工具调用 / 120 秒，超限结果不保存为有效结论。
+- **严格校验**：最终结果必须通过 `submit_deep_analysis` 提交；服务端校验结构与长度、诊断式措辞、证据 ID 是否存在于快照、引用原文是否匹配、数据性建议是否有证据覆盖；校验不通过会让模型在剩余预算内修正，仍不通过则标记失败并保留原因。
+- **独立存档**：结果保存在 `<dataDir>/<personId>/deep-analysis/`，不修改 `health.json`、`advices`、`hypotheses.json` 或反馈状态。删除成员会级联删除；删除被引用/作为目标的记录或记忆会清理相关深度结果，其余自动标为过期。
+- **独立会话与隐私**：每次运行创建独立的 DSH side 会话（`sessionId` 以 `deep_` 开头），沿用 DSH 的会话持久化策略；结果记录 `sessionId` 与受控 `trace`（步骤、工具名、参数/结果摘要、耗时），不保存模型思维链或完整工具原文。确认框和本说明提示会调用当前配置的模型（可能为云端）。
 
 ## 识别与生成流程
 
@@ -151,7 +196,7 @@ dsh plugin --profile desktop remove dsh-plugin-health-manager
 
 ## 开发
 
-纯 JavaScript，无需构建：Host 入口 `index.js`，Client 模块 `client.js`，Host 逻辑在 `host/`（`memory.js` 记忆库、`inference.js`/`inference-rules.js` 推断、`memory-tools.js` 工具、`pdf-images.js` 内置 PDF 渲染）。本地开发先执行一次 `pnpm install` 安装依赖（`@hyzyla/pdfium` 提供内置 PDF 渲染引擎）。改动后重启 `dsh web` 或让插件重新加载即可。
+纯 JavaScript，无需构建：Host 入口 `index.js`，Client 模块 `client.js`，Host 逻辑在 `host/`（`memory.js` 记忆库、`inference.js`/`inference-rules.js` 推断、`deep-*.js` 深度分析、`memory-tools.js` 工具、`pdf-images.js` 内置 PDF 渲染）。本地开发先执行一次 `pnpm install` 安装依赖（`@hyzyla/pdfium` 提供内置 PDF 渲染引擎）。改动后重启 `dsh web` 或让插件重新加载即可。
 
 自检（无需浏览器）：
 
@@ -163,6 +208,10 @@ node test/inference-check.mjs   # Host：急症规则、证据校验、后台假
 node test/pdf-render-check.mjs  # Host：内置 PDFium 渲染与 PNG 编码
 node test/extract-batch-check.mjs # Host：长 PDF 分批识别、去重合并与记忆材料转写
 node test/llm-retry-check.mjs  # Host：模型瞬时失败自动重试与建议输出上限
+node test/deep-analysis-check.mjs # Host：深度分析快照/校验/预算/Agent 生命周期（桩 Agent，无真实模型）
+node test/deep-core-check.mjs  # Host：深度建议规则、快照哈希/去标识化、提交校验、深度存储
+node test/deep-tools-check.mjs # Host：深度只读工具分页/预算/超时/提交状态机
+node test/deep-ui-check.mjs    # Client+Host 契约：真实校验结果渲染深度分析 tab 各状态（桩 React）
 ```
 
-开发计划与调研见 [docs/plans/long-term-health-memory.md](docs/plans/long-term-health-memory.md)。
+开发计划与调研见 [docs/plans/long-term-health-memory.md](docs/plans/long-term-health-memory.md)；深度分析方案与视觉稿见 [docs/plans/deep-analysis-agent.md](docs/plans/deep-analysis-agent.md) 与 [docs/plans/deep-analysis-mockup.html](docs/plans/deep-analysis-mockup.html)。

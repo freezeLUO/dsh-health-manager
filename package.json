@@ -1,7 +1,7 @@
 {
   "name": "dsh-plugin-health-manager",
-  "version": "0.3.2",
-  "description": "DeepSeek Harness plugin: 多成员健康管理（体检报告导入、长期健康记忆、多模态日常记录、基于长寿管理框架的 AI 建议与可能健康问题提示）",
+  "version": "0.4.0",
+  "description": "DeepSeek Harness plugin: 多成员健康管理（体检报告导入、长期健康记忆、多模态日常记录、基于长寿管理框架的 AI 建议与可能健康问题提示，以及只读 Agent 深度复核）",
   "license": "MIT",
   "author": "yanjie098",
   "private": false,
@@ -24,6 +24,8 @@
     "long-term-memory",
     "health-memory",
     "health-risk",
+    "deep-analysis",
+    "agent",
     "体检",
     "健康管理"
   ],
@@ -47,6 +49,9 @@
     "cordis.patch.yml",
     "locale/*.json",
     "docs/plans/long-term-health-memory.md",
+    "docs/plans/deep-analysis-agent.md",
+    "docs/plans/deep-analysis-mockup.html",
+    "docs/plans/deep-analysis-mockup-preview.png",
     "icon.svg",
     "LICENSE",
     "README.md"

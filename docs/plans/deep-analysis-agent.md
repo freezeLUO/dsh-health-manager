@@ -1,6 +1,6 @@
 # 深度分析（Agent 模式）产品与技术方案
 
-> 状态：方案评审中（尚未实施）
+> 状态：已实现（2026-12-26，`v0.4.0` 待安装/发布；自动化测试全部通过）
 > 基线：`dsh-plugin-health-manager@0.3.2`，DSH `0.3.0-rc.5`，`desktop` profile
 > 配套视觉稿：[deep-analysis-mockup.html](./deep-analysis-mockup.html)（静态示例，非真实医疗建议；支持 `?view=done|running|empty` 切换状态）
 > 关联计划：[long-term-health-memory.md](./long-term-health-memory.md)
@@ -851,3 +851,18 @@ await handle.agent.whenIdle()
 
 - 静态高保真示例：[deep-analysis-mockup.html](./deep-analysis-mockup.html)
 - 仅用于评审 UI/可视化方向：包含“已完成 / 运行中 / 未开始”三种状态切换、证据→结论关系图交互、示例数据；不是真实产品页面，示例文案不构成医疗建议。
+
+---
+
+## 10. 实现落地记录（2026-12-26）
+
+按本方案完成实现，零新增 npm 依赖；实际落地与评审稿的差异/补充如下：
+
+- **文件**：新增 `host/deep-store.js`、`host/deep-snapshot.js`、`host/deep-validate.js`、`host/deep-tools.js`、`host/deep-analysis.js`；集成 `host/api.js`、`index.js`、`cordis.patch.yml`、`client.js`、`README.md`、`package.json`（`0.4.0`）。
+- **API 补充**：`deepAnalysis.state` 额外返回 `model: { provider, model } | null`（深度分析实际路由）；`history` 含当前 `running` 摘要，`latest` 仅最新终态（`done`/`error`/`cancelled`）；`deepAnalysis.start` 同成员复用活动 run，`!force` 且同 target+hash 的 done 结果复用，`force:true` 强制新跑；`delete` 返回 `{ deleted: true }`。
+- **错误码**：`DEEP_TIMEOUT`、`DEEP_STEP_LIMIT`、`DEEP_TOOL_LIMIT`、`DEEP_NO_RESULT`、`DEEP_VALIDATION_FAILED`、`MODEL_NO_TOOL_CALL`、`DEEP_MODEL_UNAVAILABLE`、`DEEP_AGENTS_UNAVAILABLE`、`DEEP_AGENT_ERROR`、`DEEP_UNLOADED`、`DEEP_INTERRUPTED`、`DEEP_BUSY`。前端的 `deepErrorInfo` 已映射并提供重试。
+- **工具契约**：`maxToolCalls` 只统计 5 个只读工具（`submit_deep_analysis` 不计入，且只读/输出预算耗尽后仍可提交）；`adviceEvidence` 键为点号形式 `risks.0`、`systems.0`、`trend.0`；每个唯一 `eventId` 生成一条 `citations`。
+- **删除联动**：`record.delete` / `memory.delete` 调用 `purgeForEvidence` 清理目标/引用相关结果；其余因哈希变化标记过期；`memory.update` 不清理，仅过期；`person.delete` 先取消活动 run 再级联删目录。
+- **界面实现**：在 `client.js` 新增第 6 个「深度分析」tab、入口按钮、升级条、确认框、运行进度（三阶段 + 时间环 + 实时工具活动 + 两步停止）、结果页（摘要/风险分层/证据→结论关系图+列表/证据详情/时间线/12 系统矩阵/假设/建议/过程折叠）、历史抽屉、过期/错误/取消/不可用/空状态；支持桌面双列与窄屏堆叠列表；无 dangerouslySetInnerHTML、仅内联 SVG 与主题 token。
+- **验收测试**：新增 `test/deep-core-check.mjs`（125 项）、`test/deep-tools-check.mjs`（75 项）、`test/deep-analysis-check.mjs`（168 项，fake Agent + HTTP API 集成）、`test/deep-ui-check.mjs`（跨层契约：真实 Host 快照 + 校验结果驱动真实 `client.js` 深度组件渲染）；全部现有回归（selftest / memory / inference / llm-retry / integration / render-check / extract-batch）通过；`node --check client.js` 通过。
+- **边界说明**：自动化全部使用桩 Agent / 桩 React，不调用真实模型；真实 DSH 会话与模型工具调用需安装 `v0.4.0` 后在 DSH 中重启/重载并手动点击一次确认（确认框会显示实际模型与调用开销）。`deepAnalysis.state` 的 `model`/错误码及界面行为以本节为准。
