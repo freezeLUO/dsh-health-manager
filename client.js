@@ -689,7 +689,12 @@ window.__ModuleLoader__.load({
     // ------------------------------------------------------------ components
     function Button(props) {
       const style = Object.assign({}, S.btn(props.kind), props.small ? S.btnSmall : {}, props.disabled ? { opacity: 0.55, cursor: 'default' } : {}, props.style || {})
-      return h('button', { type: 'button', style, onClick: props.disabled ? undefined : props.onClick, title: props.title }, props.children)
+      return h('button', {
+        type: 'button', style, onClick: props.disabled ? undefined : props.onClick, title: props.title,
+        'aria-label': props['aria-label'], 'aria-pressed': props['aria-pressed'], 'aria-expanded': props['aria-expanded'],
+        'aria-controls': props['aria-controls'], 'aria-busy': props['aria-busy'], 'aria-current': props['aria-current'],
+        'data-deep-focus': props['data-deep-focus'], 'data-deep-history-trigger': props['data-deep-history-trigger'],
+      }, props.children)
     }
 
     function Chip(props) {
@@ -1220,6 +1225,21 @@ window.__ModuleLoader__.load({
           h(Button, { small: true, onClick: () => props.onOpenTab('history') }, '全部历史')),
         records.length === 0 ? h('div', { style: S.muted }, '暂无记录') : recentRows)
 
+      const deepState = props.deepState && typeof props.deepState === 'object' ? props.deepState : null
+      const deepLatest = deepState && deepState.latest && deepState.latest.status === 'done' ? deepState.latest : null
+      const deepCard = deepLatest ? h('div', { style: S.card },
+        h('div', { style: S.cardHead },
+          h('div', { style: Object.assign({}, S.cardTitle, { display: 'inline-flex', alignItems: 'center', gap: 6 }) },
+            h(DeepIcon, { name: 'sparkle', size: 14, style: { color: C.brand } }), '最近深度分析'),
+          h(Button, { small: true, onClick: () => props.onOpenTab('deep') }, '查看深度分析')),
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 6 } },
+          deepLatest.overallRiskLevel ? h(Chip, { tone: levelTone(deepLatest.overallRiskLevel) }, `总体风险 ${levelText(deepLatest.overallRiskLevel)}`) : null,
+          deepLatest.stale ? h(Chip, { tone: 'warn' }, '已过期') : null,
+          h('span', { style: S.muted }, [formatStamp(deepLatest.finishedAt || deepLatest.createdAt), deepTargetShort(deepLatest)].filter(Boolean).join(' · '))),
+        (deepLatest.result && deepLatest.result.summary) || deepLatest.summary
+          ? h('div', { style: { fontSize: 12.5, lineHeight: 1.65, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', wordBreak: 'break-word' } }, (deepLatest.result && deepLatest.result.summary) || deepLatest.summary)
+          : null) : null
+
       return h('div', null,
         h('div', { style: S.stats },
           statCard('健康记录', `${records.length} 条`),
@@ -1227,6 +1247,7 @@ window.__ModuleLoader__.load({
           statCard('最近日常', latestDaily ? latestDaily.date : '—'),
           statCard('最近建议', advice && advice.recordDate ? advice.recordDate : '—')),
         adviceCard,
+        deepCard,
         abnormalCard,
         trendCard,
         recentCard)
@@ -1293,11 +1314,27 @@ window.__ModuleLoader__.load({
 
     function AdviceTab(props) {
       const advice = props.advice
+      const deepState = props.deepState && typeof props.deepState === 'object' ? props.deepState : null
+      const deepActive = Boolean(deepState && deepState.active)
+      const deepStarting = props.deepStarting === true
+      const nudgeDismissed = Boolean(props.deepNudgeSig && props.deepDismissedSig === props.deepNudgeSig)
       return h('div', null,
+        deepState ? h(DeepUpgradeNudge, {
+          suggestion: deepState.suggestion, latest: deepState.latest, active: deepState.active,
+          available: deepState.available !== false, busy: deepStarting, dismissed: nudgeDismissed,
+          onOpen: () => props.onOpenDeep?.(),
+          onStart: () => props.onDeepStart?.(true),
+          onDismiss: () => { if (typeof props.onDeepDismiss === 'function' && props.deepNudgeSig) props.onDeepDismiss(props.deepNudgeSig) },
+        }) : null,
         h('div', { style: S.card },
           h('div', { style: S.cardHead },
             h('div', { style: S.cardTitle }, '健康风险与建议'),
-            h(Button, { small: true, onClick: props.onRegenerate, disabled: props.busy }, props.busy ? '生成中…' : '重新生成')),
+            h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' } },
+              h(Button, { small: true, onClick: props.onRegenerate, disabled: props.busy }, props.busy ? '生成中…' : '重新生成'),
+              h(Button, {
+                small: true, disabled: deepStarting, onClick: () => props.onDeepStart?.(false),
+                title: deepActive ? '查看正在进行的深度分析' : deepState && deepState.available === false ? (deepState.unavailableReason || '当前无法使用深度分析') : '用只读 Agent 复核完整资料',
+              }, h(DeepIcon, { name: 'sparkle', size: 12 }), deepStarting ? '启动中…' : deepActive ? '分析中…' : '深度分析'))),
           advice ? h(AdviceCard, { advice }) : h('div', { style: S.muted }, '暂无建议。保存一次体检记录或点击上方「重新生成」即可生成。')))
     }
 
@@ -1553,6 +1590,10 @@ window.__ModuleLoader__.load({
             : status === 'done' ? '评估已完成'
               : '尚未评估'
       const statusColor = autoBusy ? C.brand : status === 'error' ? C.err : C.sub
+      const deepState = props.deepState && typeof props.deepState === 'object' ? props.deepState : null
+      const deepActive = Boolean(deepState && deepState.active)
+      const deepStarting = props.deepStarting === true
+      const nudgeDismissed = Boolean(props.deepNudgeSig && props.deepDismissedSig === props.deepNudgeSig)
       return h('div', null,
         props.globalAlerts ? null : h(AlertsBanner, { alerts }),
         h('div', { style: { border: `1px solid ${C.border2}`, borderLeft: `3px solid ${C.warn}`, borderRadius: 10, background: C.layer, padding: '10px 12px', marginBottom: 12, fontSize: 12, color: C.sub } },
@@ -1562,10 +1603,22 @@ window.__ModuleLoader__.load({
         props.memoryError ? h('div', { style: Object.assign({}, S.warnBox, { borderColor: C.warn, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }) },
           h('span', { style: { flex: '1 1 200px' } }, `刷新失败：${props.memoryError}。当前显示的是上次加载的结果。`),
           h(Button, { small: true, onClick: () => { void props.onRefresh?.() } }, '重新加载')) : null,
+        deepState ? h(DeepUpgradeNudge, {
+          suggestion: deepState.suggestion, latest: deepState.latest, active: deepState.active,
+          available: deepState.available !== false, busy: deepStarting, dismissed: nudgeDismissed,
+          onOpen: () => props.onOpenDeep?.(),
+          onStart: () => props.onDeepStart?.(true),
+          onDismiss: () => { if (typeof props.onDeepDismiss === 'function' && props.deepNudgeSig) props.onDeepDismiss(props.deepNudgeSig) },
+        }) : null,
         h('div', { style: S.card },
           h('div', { style: S.cardHead },
             h('div', { style: S.cardTitle }, '可能的问题（风险假设）'),
-            h(Button, { small: true, kind: 'primary', onClick: () => { void refresh() }, disabled: busy }, busy ? '正在评估…' : '重新评估')),
+            h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' } },
+              h(Button, { small: true, kind: 'primary', onClick: () => { void refresh() }, disabled: busy }, busy ? '正在评估…' : '重新评估'),
+              h(Button, {
+                small: true, disabled: deepStarting, onClick: () => props.onDeepStart?.(false),
+                title: deepActive ? '查看正在进行的深度分析' : deepState && deepState.available === false ? (deepState.unavailableReason || '当前无法使用深度分析') : '用只读 Agent 复核完整资料',
+              }, h(DeepIcon, { name: 'sparkle', size: 12 }), deepStarting ? '启动中…' : deepActive ? '分析中…' : '深度分析'))),
           h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12, marginBottom: 6 } },
             autoBusy ? h('span', { 'aria-hidden': true, style: { width: 8, height: 8, borderRadius: 8, background: C.brand, display: 'inline-block' } }) : null,
             h('span', { style: { color: statusColor, fontWeight: autoBusy || status === 'error' ? 600 : 400 } }, statusText),
@@ -2539,6 +2592,2617 @@ window.__ModuleLoader__.load({
             h(Button, { kind: 'danger', onClick: () => { void confirmDelete() }, disabled: deleteBusy }, deleteBusy ? '删除中…' : '确认删除'))) : null)
     }
 
+    // ===================================================== deep analysis (Agent)
+    // Read-only "深度分析（Agent 模式）". Everything below uses the existing
+    // theme tokens and plain React elements; no external icons, charts or build.
+    const DEEP_URGENCY = [
+      { key: 'emergency', label: '立即就医', tone: 'err', color: C.err, rank: 0 },
+      { key: 'urgent', label: '尽快评估', tone: 'warn', color: C.warn, rank: 1 },
+      { key: 'see-doctor', label: '预约就诊', tone: 'brand', color: C.brand, rank: 2 },
+      { key: 'self-monitor', label: '观察记录', tone: 'ok', color: C.ok, rank: 3 },
+      { key: 'insufficient', label: '信息不足', tone: 'idle', color: C.idle, rank: 4 },
+    ]
+    const DEEP_SAFETY_TEXT = '本分析由 AI 基于你保存的本地健康资料生成，仅供健康管理参考，不能替代医生面诊或诊断，也不得作为自行调整用药或停药的依据。出现胸痛、呼吸困难、意识改变、严重过敏等急症，请立即拨打 120 或前往急诊。'
+    const DEEP_SR_ONLY = { position: 'absolute', width: 1, height: 1, padding: 0, margin: -1, overflow: 'hidden', clip: 'rect(0, 0, 0, 0)', whiteSpace: 'nowrap', border: 0 }
+    const DEEP_CSS = [
+      '@keyframes hm-deep-breathe{0%,100%{opacity:.35;transform:scale(.82)}50%{opacity:1;transform:scale(1.06)}}',
+      '@keyframes hm-deep-spin{to{transform:rotate(360deg)}}',
+      '.hm-deep-breathe{animation:hm-deep-breathe 1.8s ease-in-out infinite}',
+      '.hm-deep-spin{animation:hm-deep-spin 1s linear infinite}',
+      '.hm-deep-focusable:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}',
+      '.hm-deep-node:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}',
+      '@media (prefers-reduced-motion: reduce){.hm-deep-breathe,.hm-deep-spin{animation:none!important}.hm-deep-anim{transition:none!important}}',
+    ].join('\n')
+    const DEEP_ICON_PATHS = {
+      sparkle: [
+        ['path', { d: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z' }],
+        ['path', { d: 'M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z' }],
+      ],
+      shield: [
+        ['path', { d: 'M12 3l7 3v5c0 4.5-2.8 8-7 10-4.2-2-7-5.5-7-10V6l7-3z' }],
+        ['path', { d: 'M9 12l2 2 4-4' }],
+      ],
+      clock: [['circle', { cx: 12, cy: 12, r: 9 }], ['path', { d: 'M12 7v5l3 2' }]],
+      history: [
+        ['path', { d: 'M3 12a9 9 0 1 0 3-6.7' }],
+        ['path', { d: 'M3 4v5h5' }],
+        ['path', { d: 'M12 7v5l3 2' }],
+      ],
+      refresh: [['path', { d: 'M20 11a8 8 0 1 0-2.3 6.3' }], ['path', { d: 'M20 4v7h-7' }]],
+      stop: [['rect', { x: 7, y: 7, width: 10, height: 10, rx: 1.6 }]],
+      chevronRight: [['path', { d: 'M9 6l6 6-6 6' }]],
+      chevronDown: [['path', { d: 'M6 9l6 6 6-6' }]],
+      check: [['path', { d: 'M5 12l4.5 4.5L19 7' }]],
+      alert: [
+        ['path', { d: 'M12 4l9 15H3L12 4z' }],
+        ['path', { d: 'M12 10v4' }],
+        ['path', { d: 'M12 17v.4' }],
+      ],
+      info: [['circle', { cx: 12, cy: 12, r: 9 }], ['path', { d: 'M12 11v5' }], ['path', { d: 'M12 8v.3' }]],
+      doc: [
+        ['path', { d: 'M7 3h8l4 4v14H7z' }],
+        ['path', { d: 'M15 3v4h4' }],
+        ['path', { d: 'M10 12h6' }],
+        ['path', { d: 'M10 16h6' }],
+      ],
+      memory: [
+        ['path', { d: 'M5 5h14v11H9l-4 4z' }],
+        ['path', { d: 'M9 9h6' }],
+        ['path', { d: 'M9 12h4' }],
+      ],
+      quote: [
+        ['path', { d: 'M9 7H5v6h4v4H5' }],
+        ['path', { d: 'M19 7h-4v6h4v4h-4' }],
+      ],
+      external: [
+        ['path', { d: 'M14 4h6v6' }],
+        ['path', { d: 'M20 4l-9 9' }],
+        ['path', { d: 'M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5' }],
+      ],
+      x: [['path', { d: 'M6 6l12 12' }], ['path', { d: 'M18 6L6 18' }]],
+      play: [['path', { d: 'M8 5l11 7-11 7z' }]],
+      trash: [
+        ['path', { d: 'M4 7h16' }],
+        ['path', { d: 'M9 7V4h6v3' }],
+        ['path', { d: 'M6 7l1 13h10l1-13' }],
+        ['path', { d: 'M10 11v6M14 11v6' }],
+      ],
+      nodes: [
+        ['circle', { cx: 5, cy: 6, r: 2.2 }],
+        ['circle', { cx: 5, cy: 18, r: 2.2 }],
+        ['circle', { cx: 19, cy: 12, r: 2.2 }],
+        ['path', { d: 'M7.1 7.2l8.8 3.7M7.1 16.8l8.8-3.7' }],
+      ],
+      list: [
+        ['path', { d: 'M8 6h12M8 12h12M8 18h12' }],
+        ['circle', { cx: 4, cy: 6, r: 1 }],
+        ['circle', { cx: 4, cy: 12, r: 1 }],
+        ['circle', { cx: 4, cy: 18, r: 1 }],
+      ],
+      search: [['circle', { cx: 11, cy: 11, r: 6.5 }], ['path', { d: 'M16 16l4.5 4.5' }]],
+      grid: [
+        ['rect', { x: 3.5, y: 3.5, width: 7, height: 7, rx: 1.6 }],
+        ['rect', { x: 13.5, y: 3.5, width: 7, height: 7, rx: 1.6 }],
+        ['rect', { x: 3.5, y: 13.5, width: 7, height: 7, rx: 1.6 }],
+        ['rect', { x: 13.5, y: 13.5, width: 7, height: 7, rx: 1.6 }],
+      ],
+      timeline: [
+        ['path', { d: 'M4 12h16' }],
+        ['circle', { cx: 8, cy: 12, r: 2.3 }],
+        ['circle', { cx: 16, cy: 12, r: 2.3 }],
+      ],
+      book: [
+        ['path', { d: 'M5 19c0-5 2.5-9 7-11 4.5 2 7 6 7 11' }],
+        ['path', { d: 'M12 8v11' }],
+        ['path', { d: 'M12 13l3-2M12 15l-3-2' }],
+      ],
+      heart: [
+        ['path', { d: 'M12 20.5s-7.5-4.7-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 3.1c0 5.5-7.5 10.2-7.5 10.2z' }],
+      ],
+      arrowRight: [['path', { d: 'M5 12h14' }], ['path', { d: 'M13 6l6 6-6 6' }]],
+    }
+    const DEEP_SYSTEM_LAYERS = [
+      { key: 'base', label: '底层', sub: '基础功能' },
+      { key: 'core', label: '中层', sub: '核心功能' },
+      { key: 'high', label: '高层', sub: '功能表现' },
+    ]
+    const DEEP_SYSTEM_MATRIX = [
+      { key: 'mitochondria', short: '线粒体', full: '细胞能量与线粒体系统', layer: 'base', match: ['线粒体', '细胞能量'] },
+      { key: 'autophagy', short: '自噬', full: '细胞自噬与废物清除系统', layer: 'base', match: ['自噬', '废物清除'] },
+      { key: 'epigenetics', short: '表观遗传', full: '表观遗传与 DNA 修复系统', layer: 'base', match: ['表观遗传', 'DNA 修复', '表观'] },
+      { key: 'gut', short: '肠道', full: '肠道微生态与屏障系统', layer: 'base', match: ['肠道', '微生态'] },
+      { key: 'metabolism', short: '代谢', full: '代谢失衡系统', layer: 'core', match: ['代谢'] },
+      { key: 'inflammation', short: '炎症', full: '炎症与 SASP 系统', layer: 'core', match: ['炎症', 'SASP'] },
+      { key: 'lipids', short: '脂质', full: '脂蛋白结构与脂质转运系统', layer: 'core', match: ['脂质', '脂蛋白', '血脂'] },
+      { key: 'cardiovascular', short: '心血管', full: '心血管老化系统', layer: 'high', match: ['心血管'] },
+      { key: 'immune', short: '免疫', full: '免疫衰老系统', layer: 'high', match: ['免疫'] },
+      { key: 'liver', short: '肝脏', full: '肝脏与蛋白稳态系统', layer: 'high', match: ['肝脏', '肝酶', '蛋白稳态', '肝功能'] },
+      { key: 'muscle', short: '肌肉', full: '肌肉与体能储备系统', layer: 'high', match: ['肌肉', '体能'] },
+      { key: 'neuro', short: '神经心理', full: '神经与心理健康系统', layer: 'high', match: ['神经', '心理'] },
+    ]
+    const DS = {
+      head: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 12 },
+      headText: { minWidth: 0, flex: '1 1 280px' },
+      title: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 16, fontWeight: 650, margin: 0, lineHeight: 1.4 },
+      meta: { display: 'flex', alignItems: 'center', gap: '5px 8px', flexWrap: 'wrap', color: C.sub, fontSize: 11.5, marginTop: 5, lineHeight: 1.55 },
+      sep: { color: C.border2 },
+      mono: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 10.5, background: C.layer2, padding: '1px 5px', borderRadius: 5 },
+      actions: { display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center' },
+      card: { border: `1px solid ${C.border}`, borderRadius: 12, background: C.layer, padding: 16, marginBottom: 14, minWidth: 0 },
+      headRow: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 10 },
+      cardTitle: { display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 14, fontWeight: 650, minWidth: 0, flexWrap: 'wrap' },
+      cardSub: { color: C.sub, fontSize: 11, fontWeight: 400 },
+      tiny: { color: C.sub, fontSize: 11, lineHeight: 1.6 },
+      wrap: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+      clamp2: { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' },
+      clamp3: { display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' },
+      dashedRow: { borderBottom: `1px dashed ${C.border}` },
+      linkBtn: { border: 'none', background: 'transparent', color: C.brand, cursor: 'pointer', padding: 0, font: 'inherit', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 3 },
+      focusable: 'hm-deep-focusable',
+    }
+
+    function deepWithAlpha(color, percent) {
+      return 'color-mix(in srgb, ' + color + ' ' + percent + '%, transparent)'
+    }
+    function deepFirstPositive(values, fallback) {
+      for (const value of values || []) {
+        const number = Number(value)
+        if (Number.isFinite(number) && number > 0) return number
+      }
+      return fallback
+    }
+    function deepClamp(value, min, max) {
+      return Math.min(max, Math.max(min, value))
+    }
+    function deepUrgencyInfo(value) {
+      for (const item of DEEP_URGENCY) if (item.key === value) return item
+      return DEEP_URGENCY[4]
+    }
+    function deepLevelColor(level) {
+      return level === 'high' ? C.err : level === 'medium' ? C.warn : C.ok
+    }
+    function deepStatusColor(status) {
+      return status === '关注' ? C.warn : status === '正常' ? C.ok : C.idle
+    }
+    function deepStatusTone(status) {
+      return status === '关注' ? 'warn' : status === '正常' ? 'ok' : 'idle'
+    }
+    function deepSystemKeyFor(name) {
+      const text = String(name || '').trim()
+      if (!text) return ''
+      for (const item of DEEP_SYSTEM_MATRIX) if (item.full === text || item.short === text) return item.key
+      for (const item of DEEP_SYSTEM_MATRIX) {
+        if (item.match.some((keyword) => text.indexOf(keyword) >= 0)) return item.key
+      }
+      return ''
+    }
+    function deepShortDate(value) {
+      const text = value === undefined || value === null ? '' : String(value).trim()
+      if (!text) return ''
+      const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(text)
+      if (match) return match[2] + '-' + match[3]
+      return text.length > 10 ? text.slice(0, 10) : text
+    }
+    function deepShortText(value, max) {
+      const text = value === undefined || value === null ? '' : String(value).replace(/\s+/g, ' ').trim()
+      if (!text) return ''
+      const limit = max || 36
+      return text.length > limit ? text.slice(0, limit - 1) + '…' : text
+    }
+    function deepShortHash(value, length) {
+      const text = value === undefined || value === null ? '' : String(value).trim()
+      if (!text) return ''
+      return text.length > (length || 8) ? text.slice(0, length || 8) : text
+    }
+    function deepModelText(model) {
+      if (!model) return ''
+      if (typeof model === 'string') return model
+      const provider = model.provider || model.name || ''
+      const name = model.model || ''
+      if (provider && name) return String(provider) + ' / ' + String(name)
+      return String(name || provider || '')
+    }
+    function deepFormatDuration(ms) {
+      const raw = Number(ms)
+      if (!Number.isFinite(raw) || raw <= 0) return ''
+      const seconds = Math.round(raw / 1000)
+      if (seconds < 60) return String(seconds) + ' 秒'
+      const minutes = Math.floor(seconds / 60)
+      const rest = seconds % 60
+      return rest > 0 ? minutes + ' 分 ' + rest + ' 秒' : minutes + ' 分钟'
+    }
+    function deepFormatToolDuration(ms) {
+      const raw = Number(ms)
+      if (!Number.isFinite(raw) || raw <= 0) return ''
+      if (raw < 1000) return Math.max(1, Math.round(raw)) + ' ms'
+      return (raw / 1000).toFixed(1) + ' s'
+    }
+    function deepFormatClock(seconds) {
+      const total = Math.max(0, Math.floor(Number(seconds) || 0))
+      return String(Math.floor(total / 60)).padStart(2, '0') + ':' + String(total % 60).padStart(2, '0')
+    }
+    function deepParseTime(value) {
+      if (value === undefined || value === null || value === '') return 0
+      if (value instanceof Date) {
+        const time = value.getTime()
+        return Number.isFinite(time) ? time : 0
+      }
+      if (typeof value === 'number') return Number.isFinite(value) ? value : 0
+      const text = String(value).trim()
+      if (!text) return 0
+      let parsed = Date.parse(text)
+      if (!Number.isFinite(parsed) && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(text)) parsed = Date.parse(text.replace(' ', 'T'))
+      return Number.isFinite(parsed) ? parsed : 0
+    }
+    function deepNormalizeTarget(target) {
+      if (target && target.kind === 'record' && target.recordId) return { kind: 'record', recordId: String(target.recordId) }
+      return { kind: 'person' }
+    }
+    function deepLatestMatchesTarget(latest, target) {
+      if (!latest || latest.status !== 'done' || latest.stale) return false
+      const wanted = deepNormalizeTarget(target)
+      if (wanted.kind === 'person') return true
+      const actual = latest.target && typeof latest.target === 'object' ? deepNormalizeTarget(latest.target) : { kind: 'person' }
+      if (actual.kind === 'person') return true
+      return actual.kind === 'record' && String(actual.recordId || '') === String(wanted.recordId || '')
+    }
+    function deepTargetLabel(view) {
+      const target = view && view.target && typeof view.target === 'object' ? view.target : null
+      if (target && target.kind === 'record') {
+        const date = view && view.evidence && view.evidence.targetDate ? String(view.evidence.targetDate) : ''
+        return date ? '记录 ' + date + ' 及之前' : '指定记录及之前'
+      }
+      return '当前全部资料'
+    }
+    function deepTargetShort(view) {
+      const target = view && view.target && typeof view.target === 'object' ? view.target : null
+      if (target && target.kind === 'record') {
+        const date = view && view.evidence && view.evidence.targetDate ? String(view.evidence.targetDate) : ''
+        return date ? '记录 ' + date : '指定记录'
+      }
+      return '全部当前资料'
+    }
+    function deepTargetShortForHistory(view, records) {
+      const base = deepTargetShort(view)
+      if (base !== '指定记录') return base
+      const target = view && view.target && typeof view.target === 'object' ? view.target : null
+      if (target && target.kind === 'record') {
+        const hit = asArray(records).find((record) => record && record.id === target.recordId)
+        if (hit && hit.date) return '记录 ' + String(hit.date)
+      }
+      return base
+    }
+    function deepStaleText(view) {
+      const reason = view && view.staleReason ? String(view.staleReason) : ''
+      if (reason === 'record_deleted') return '分析所基于的目标记录已删除或不再可用'
+      if (reason === 'evidence_changed') return '分析完成后有新的健康记录或长期记忆更新'
+      if (reason && !/^[a-z_]+$/.test(reason)) return reason
+      return '分析完成后健康资料有更新'
+    }
+    function deepErrorInfo(error) {
+      const code = error && error.code ? String(error.code) : ''
+      const raw = error && error.message ? String(error.message) : ''
+      const map = {
+        DEEP_TIMEOUT: ['本次分析超过时间上限', '已自动停止，未生成有效结论。已有记录、快速建议与急症提示均不受影响。'],
+        DEEP_STEP_LIMIT: ['达到模型步数上限', '模型没有在预算内提交有效结论。可以重试；已有记录与快速建议不受影响。'],
+        DEEP_TOOL_LIMIT: ['达到只读检索次数上限', '模型未能在工具预算内提交结论。可以重试；已有资料与快速建议不受影响。'],
+        DEEP_NO_RESULT: ['模型未提交有效结论', '本次没有保存半成品结果。可以重试；如多次出现，可考虑更换支持工具调用的模型。'],
+        DEEP_INTERRUPTED: ['上次分析被中断', '插件或服务在分析过程中重启，本次分析没有保存结论。请重新分析。'],
+        DEEP_UNAVAILABLE: ['当前无法使用深度分析', '没有可用的 Agent 服务，或当前模型不支持工具调用。'],
+        DEEP_AGENTS_UNAVAILABLE: ['当前无法使用深度分析', '没有可用的 Agent 服务。请确认 DSH 的 Agent 服务已启用后重试。'],
+        DEEP_MODEL_UNAVAILABLE: ['模型服务不可用或未配置', '请检查 DSH 的模型 / Provider 配置后重试；已有记录与快速建议不受影响。'],
+        DEEP_VALIDATION: ['结果未通过校验', '模型提交的内容未通过结构与证据校验，未保存为有效结论。可以重试。'],
+        DEEP_VALIDATION_FAILED: ['结果未通过校验', '模型提交的内容未通过结构与证据校验，未保存为有效结论。可以重试。'],
+        DEEP_AGENT_ERROR: ['模型或 Agent 调用出错', '本次分析未完成，可以稍后重试或更换模型；已有记录与快速建议不受影响。'],
+        DEEP_UNLOADED: ['插件已卸载或正在重载', '本次分析被中断，没有保存结论。重新加载插件后可以再试。'],
+        MODEL_NO_TOOL_CALL: ['当前模型未调用工具', '模型没有调用任何工具，可能不支持工具调用；未生成有效结论。请更换支持工具调用的模型后重试。'],
+        DEEP_BUSY: ['当前分析任务较多', '请稍后再试，或稍后查看正在进行的分析。'],
+        DEEP_MODEL_ERROR: ['模型服务暂时不可用', '请求模型时出错，本次分析未完成。请稍后重试。'],
+        DEEP_UNSUPPORTED_MODEL: ['当前模型不支持工具调用', '请更换支持工具调用的模型，或检查 DSH 的模型配置后再试。'],
+        DEEP_CANCELLED: ['已停止分析', '本次分析没有保存结论。'],
+      }
+      const hit = map[code]
+      if (hit) return { title: hit[0], body: hit[1], raw, code }
+      if (raw) return { title: '分析未完成', body: '本次分析没有生成有效结论，已有记录与快速建议不受影响。', raw, code }
+      return { title: '分析未完成', body: '本次分析没有生成有效结论，已有记录与快速建议不受影响。可以重试。', raw: '', code }
+    }
+    function deepReducedMotion() {
+      try {
+        return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches === true
+      } catch {
+        return false
+      }
+    }
+    function deepInitialWidth() {
+      try {
+        if (typeof window !== 'undefined' && Number(window.innerWidth) > 0) return Math.max(320, Math.min(1040, Number(window.innerWidth) - 320))
+      } catch {}
+      return 900
+    }
+    function useDeepElementWidth(ref) {
+      const [width, setWidth] = useState(deepInitialWidth())
+      useEffect(() => {
+        const node = ref && ref.current
+        if (!node) return
+        const read = () => {
+          let next = 0
+          try { next = node.clientWidth || Math.round(node.getBoundingClientRect().width) } catch {}
+          if (next > 0) setWidth((current) => Math.abs(current - next) > 1 ? next : current)
+        }
+        read()
+        let observer = null
+        if (typeof ResizeObserver === 'function') {
+          observer = new ResizeObserver(read)
+          observer.observe(node)
+        }
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('resize', read)
+        return () => {
+          if (observer && typeof observer.disconnect === 'function') observer.disconnect()
+          if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('resize', read)
+        }
+      }, [ref])
+      return width
+    }
+    function useDeepNow(active) {
+      const [now, setNow] = useState(() => Date.now())
+      useEffect(() => {
+        if (!active) return
+        setNow(Date.now())
+        const timer = setInterval(() => setNow(Date.now()), 1000)
+        return () => clearInterval(timer)
+      }, [active])
+      return now
+    }
+
+    function DeepIcon(props) {
+      const name = (props && props.name) || 'sparkle'
+      const size = (props && props.size) || 14
+      const entries = DEEP_ICON_PATHS[name] || DEEP_ICON_PATHS.sparkle
+      const style = Object.assign({ display: 'inline-block', flexShrink: 0, verticalAlign: '-2px' }, (props && props.style) || {})
+      return h('svg', {
+        viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor',
+        strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true', focusable: 'false', style,
+      }, entries.map((entry, index) => h(entry[0], Object.assign({ key: String(index) }, entry[1]))))
+    }
+
+    function DeepSpinner(props) {
+      const size = (props && props.size) || 12
+      const color = (props && props.color) || C.brand
+      return h('span', {
+        'aria-hidden': true, className: 'hm-deep-spin',
+        style: { display: 'inline-block', width: size, height: size, borderRadius: '50%', border: '1.6px solid ' + deepWithAlpha(color, 28), borderTopColor: color, flexShrink: 0, boxSizing: 'border-box' },
+      })
+    }
+
+    function DeepLiveDot() {
+      return h('span', { 'aria-hidden': true, className: 'hm-deep-breathe', style: { display: 'inline-block', width: 7, height: 7, borderRadius: '50%', background: C.brand, flexShrink: 0 } })
+    }
+
+    function DeepAgentBadge() {
+      return h('span', {
+        style: {
+          display: 'inline-flex', alignItems: 'center', gap: 4, padding: '1px 8px 1px 6px', borderRadius: 999, fontSize: 11, fontWeight: 600,
+          color: C.brand, background: deepWithAlpha(C.brand, 10), border: '1px solid ' + deepWithAlpha(C.brand, 24), whiteSpace: 'nowrap',
+        },
+      }, h(DeepIcon, { name: 'sparkle', size: 12 }), 'Agent 模式')
+    }
+
+    function DeepSafetyNote(props) {
+      return h('div', { style: Object.assign({ display: 'flex', alignItems: 'flex-start', gap: 7, marginTop: 12, paddingTop: 10, borderTop: '1px dashed ' + C.border2, color: C.sub, fontSize: 11, lineHeight: 1.65 }, (props && props.style) || {}) },
+        h('span', { 'aria-hidden': true, style: { color: C.ok, flexShrink: 0, marginTop: 2 } }, h(DeepIcon, { name: 'shield', size: 14 })),
+        h('span', { style: { minWidth: 0 } }, (props && props.children) || DEEP_SAFETY_TEXT))
+    }
+
+    function deepMetaParts(parts) {
+      const output = []
+      ;(parts || []).forEach((part, index) => {
+        if (part === null || part === undefined || part === '' || part === false) return
+        if (output.length > 0) output.push(h('span', { key: 'sep-' + index, 'aria-hidden': true, style: DS.sep }, '·'))
+        output.push(h('span', { key: 'part-' + index, style: { display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0, flexWrap: 'wrap' } }, part))
+      })
+      return output
+    }
+
+    function deepViewTraceCounts(view) {
+      const trace = asArray(view && view.trace)
+      let steps = 0
+      let tools = 0
+      for (const entry of trace) {
+        if (!entry || entry.type !== 'step') continue
+        steps += 1
+        tools += asArray(entry.tools).length
+      }
+      const progress = view && view.progress && typeof view.progress === 'object' ? view.progress : {}
+      const progressSteps = Number(progress.steps)
+      const progressTools = Number(progress.toolCalls)
+      return {
+        steps: Math.max(steps, Number.isFinite(progressSteps) ? progressSteps : 0),
+        tools: Math.max(tools, Number.isFinite(progressTools) ? progressTools : 0),
+      }
+    }
+
+    function deepViewDurationMs(view) {
+      if (!view || typeof view !== 'object') return 0
+      const recorded = Number(view.durationMs)
+      if (Number.isFinite(recorded) && recorded > 0) return recorded
+      const started = deepParseTime(view.startedAt || view.createdAt)
+      const finished = deepParseTime(view.finishedAt)
+      if (started && finished && finished >= started) return finished - started
+      const progress = view.progress && typeof view.progress === 'object' ? view.progress : {}
+      const elapsed = Number(progress.elapsedMs)
+      return Number.isFinite(elapsed) && elapsed > 0 ? elapsed : 0
+    }
+
+    // --------------------------------------------------- deep upgrade nudge
+    function DeepUpgradeNudge(props) {
+      const suggestion = props && props.suggestion && typeof props.suggestion === 'object' ? props.suggestion : null
+      const reasons = asArray(suggestion && suggestion.reasons).filter((item) => item && typeof item === 'object')
+      const active = props && props.active && typeof props.active === 'object' ? props.active : null
+      const latest = props && props.latest && typeof props.latest === 'object' ? props.latest : null
+      const hasCurrent = Boolean(latest && latest.status === 'done' && !latest.stale)
+      const available = Boolean(props && props.available === true)
+      const busy = Boolean(props && props.busy)
+      const dismissed = Boolean(props && props.dismissed)
+      const recommended = Boolean(suggestion && suggestion.recommended === true)
+      if (!available || dismissed) return null
+      if (!active && !hasCurrent && !recommended) return null
+      const mode = active ? 'active' : hasCurrent ? 'current' : 'suggest'
+      const title = mode === 'active' ? '深度分析正在进行中'
+        : mode === 'current' ? '已有基于当前资料的深度分析结果'
+          : '快速结果里有值得进一步核对的信号'
+      const detail = mode === 'active'
+        ? '只读 Agent 正在交叉核对完整资料；可以切换到其他页面，完成后会保留在「深度分析」里。'
+        : mode === 'current'
+          ? '可以打开查看复核结论、证据依据与原文引用；深度结果不会覆盖快速结果。'
+          : '可让 Agent 只读查阅完整记录与长期记忆并交叉核对，约 1–2 分钟。'
+      const primaryLabel = busy ? '启动中…' : mode === 'active' ? '查看运行进度' : mode === 'current' ? '查看深度结果' : '深度分析（Agent 模式）'
+      const primaryIcon = mode === 'active' ? 'clock' : 'sparkle'
+      const onPrimary = mode === 'suggest' ? props.onStart : props.onOpen
+      const tint = mode === 'suggest' ? C.warn : C.brand
+      return h('div', {
+        role: 'region', 'aria-label': '深度分析建议',
+        style: { borderRadius: 11, padding: '11px 13px', marginBottom: 12, display: 'flex', alignItems: 'flex-start', gap: 10, border: '1px solid ' + deepWithAlpha(tint, mode === 'suggest' ? 32 : 24), background: 'color-mix(in srgb, ' + tint + ' 5%, ' + C.layer + ')' },
+      },
+        h('span', { 'aria-hidden': true, style: { flexShrink: 0, width: 26, height: 26, borderRadius: 8, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: tint, background: deepWithAlpha(tint, 11), marginTop: 1 } }, h(DeepIcon, { name: 'sparkle', size: 15 })),
+        h('div', { style: { flex: '1 1 240px', minWidth: 0 } },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+            h('strong', { style: { fontSize: 13, fontWeight: 650 } }, title),
+            mode === 'active' ? h(DeepLiveDot) : null,
+            mode === 'current' && latest && latest.overallRiskLevel ? h(Chip, { tone: levelTone(latest.overallRiskLevel) }, '总体风险 ' + levelText(latest.overallRiskLevel)) : null),
+          reasons.length > 0 ? h('div', { style: { display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 5 } },
+            reasons.slice(0, 4).map((reason, index) => h(Chip, { key: String(reason.code || index), tone: 'warn' },
+              h('span', { title: reason.detail ? String(reason.detail) : undefined }, itemText(reason.label) || itemText(reason.code) || '值得核对')))) : null,
+          h('div', { style: { color: C.sub, fontSize: 11.5, marginTop: 5, lineHeight: 1.6 } }, detail),
+          h('div', { style: { display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center', marginTop: 8 } },
+            h(Button, { small: true, kind: 'primary', disabled: busy, onClick: onPrimary }, h(DeepIcon, { name: primaryIcon, size: 12 }), primaryLabel),
+            mode === 'suggest' ? h(Button, { small: true, disabled: busy, onClick: props.onDismiss }, '暂不需要') : null,
+            mode === 'suggest' ? h('span', { style: { color: C.sub, fontSize: 11 } }, '只读 · 不改记录与建议 · 不诊断') : null)))
+    }
+
+    // ----------------------------------------------------- confirm dialog
+    function DeepConfirmDialog(props) {
+      const person = props.person || {}
+      const target = deepNormalizeTarget(props.target)
+      const records = asArray(props.records).filter((record) => record && typeof record === 'object')
+      const memory = props.memory && typeof props.memory === 'object' ? props.memory : null
+      const targetRecord = target.kind === 'record' ? records.find((record) => record.id === target.recordId) || null : null
+      let memoryCount = null
+      if (memory) {
+        const stats = memory.stats && typeof memory.stats === 'object' ? memory.stats : null
+        if (stats && Number.isFinite(Number(stats.total))) memoryCount = Number(stats.total)
+        else if (Array.isArray(memory.events)) memoryCount = memory.events.length
+      }
+      const budget = props.latest && props.latest.budget && typeof props.latest.budget === 'object' ? props.latest.budget : {}
+      const limitSec = Math.round(deepFirstPositive([budget.timeLimitMs], 120000) / 1000)
+      const maxSteps = deepFirstPositive([budget.maxSteps], 6)
+      const configuredModel = deepModelText(props.defaultModel) || deepModelText(props.latest && props.latest.model)
+      const modelText = configuredModel || '跟随当前默认模型 / 插件配置'
+      const focusText = props.focus === 'hypotheses' ? '重点复核风险假设' : props.focus === 'advice' ? '重点复核健康建议' : '综合复核建议与风险假设'
+      const scopeText = target.kind === 'record'
+        ? (targetRecord
+          ? '记录 ' + (targetRecord.date || '') + ' 及之前（只纳入不晚于该日期的记录与记忆）'
+          : '指定记录及之前的资料（按目标日期截断）')
+        : '当前全部资料（记录与有效长期记忆）'
+      const countText = [records.length > 0 ? records.length + ' 条记录' : '', memoryCount !== null ? memoryCount + ' 条长期记忆' : ''].filter(Boolean).join(' · ')
+      const rows = [
+        ['成员', String(person.name || '当前成员')],
+        ['分析范围', scopeText + (countText ? '；当前共 ' + countText : '')],
+        ['分析重点', focusText],
+        ['使用模型', modelText + (configuredModel ? '（跟随当前插件 / DSH 默认配置）' : '')],
+        ['预计耗时', '约 30–' + limitSec + ' 秒，会多次调用模型，消耗更多 token；上限 ' + limitSec + ' 秒 / ' + maxSteps + ' 步'],
+      ]
+      const bullets = [
+        ['shield', '只读检索记录与长期记忆，不会修改任何健康数据、建议或假设反馈'],
+        ['shield', '不会诊断、开药或建议自行调整用药；结果仅供健康管理参考'],
+        ['sparkle', '结束后单独保存一份「深度分析结果」，不覆盖快速结果'],
+        ['alert', '急症规则与就医提醒独立生效，不等待本次分析'],
+      ]
+      const unavailable = props.available === false
+      const busy = Boolean(props.busy)
+
+      useEffect(() => {
+        if (busy || unavailable) return
+        if (typeof document === 'undefined') return
+        const timer = setTimeout(() => {
+          try {
+            const node = document.querySelector('[data-deep-focus="confirm"]')
+            if (node && typeof node.focus === 'function') node.focus()
+          } catch {}
+        }, 40)
+        return () => clearTimeout(timer)
+      }, [busy, unavailable])
+
+      return h(Modal, { title: '深度分析（Agent 模式）', onClose: props.onClose, width: 580 },
+        h('div', { style: { color: C.sub, fontSize: 12.5, lineHeight: 1.7, marginBottom: 12 } },
+          '让只读 Agent 在完整资料中交叉核对证据，给出可追溯的复核结果；不会自动运行，也不会影响快速通道。'),
+        unavailable ? h('div', { role: 'alert', style: Object.assign({}, S.warnBox, { borderColor: C.err, color: C.err }) }, '当前无法开始深度分析：' + (props.unavailableReason || '没有可用的 Agent 服务或模型不支持工具调用。')) : null,
+        h('div', { role: 'group', 'aria-label': '本次分析配置', style: { display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr)', gap: '7px 12px', fontSize: 12, background: C.layer2, border: '1px solid ' + C.border, borderRadius: 9, padding: '10px 12px' } },
+          rows.map((row, index) => h(React.Fragment, { key: String(index) },
+            h('div', { style: { color: C.sub, whiteSpace: 'nowrap' } }, row[0]),
+            h('div', { style: { minWidth: 0, wordBreak: 'break-word' } }, row[1])))),
+        h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, marginTop: 12 } },
+          bullets.map((bullet, index) => h('div', { key: String(index), style: { display: 'flex', alignItems: 'flex-start', gap: 7, fontSize: 12, lineHeight: 1.6 } },
+            h('span', { 'aria-hidden': true, style: { flexShrink: 0, marginTop: 2, color: bullet[0] === 'alert' ? C.warn : C.ok } }, h(DeepIcon, { name: bullet[0], size: 13 })),
+            h('span', { style: { minWidth: 0, color: C.text } }, bullet[1])))),
+        h('div', { style: { color: C.sub, fontSize: 11, lineHeight: 1.65, marginTop: 10 } },
+          '数据仅发送到当前配置的模型服务。分析过程只保存步骤与工具摘要，不保存模型内部思考。'),
+        props.error ? h('div', { role: 'alert', style: { color: C.err, fontSize: 12, marginTop: 10, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, '启动失败：' + props.error) : null,
+        h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16, alignItems: 'center', flexWrap: 'wrap' } },
+          h('span', { style: { marginRight: 'auto', color: C.sub, fontSize: 11 } }, '深度分析不会自动触发'),
+          h(Button, { onClick: props.onClose, disabled: busy }, '取消'),
+          h(Button, {
+            kind: 'primary', onClick: props.onConfirm, disabled: busy || unavailable, 'data-deep-focus': 'confirm', 'aria-busy': busy ? 'true' : undefined,
+          }, busy ? h(DeepSpinner, { size: 11, color: '#fff' }) : h(DeepIcon, { name: 'sparkle', size: 12 }), busy ? '正在启动…' : '开始分析')))
+    }
+
+    // --------------------------------------------------- deep data helpers
+    function deepParseAdvicePath(path) {
+      const text = String(path === undefined || path === null ? '' : path).trim()
+      const match = /(?:^|\.)([a-zA-Z]+)[.[](\d+)\]?$/.exec(text)
+      if (!match) return null
+      return { kind: match[1], index: Number(match[2]) }
+    }
+
+    function deepAdvicePathInfo(advice, path) {
+      const raw = String(path === undefined || path === null ? '' : path)
+      const parsed = deepParseAdvicePath(raw)
+      if (!parsed) {
+        return { key: raw, kind: '', index: -1, title: deepShortText(raw, 26) || '建议引用', detail: '', path: raw }
+      }
+      const list = asArray(advice && advice[parsed.kind]).filter((entry) => entry !== null && entry !== undefined)
+      const entry = list[parsed.index]
+      let title = ''
+      if (parsed.kind === 'risks') title = '建议 · ' + (entry && entry.title ? String(entry.title) : '风险提示')
+      else if (parsed.kind === 'systems') title = '建议 · ' + (entry && entry.system ? String(entry.system) : '系统评估')
+      else if (parsed.kind === 'trend') title = '建议 · 趋势解读'
+      else if (parsed.kind === 'diet') title = '建议 · 饮食' + (entry && entry.title ? '：' + entry.title : '')
+      else if (parsed.kind === 'fitness') title = '建议 · 健身' + (entry && entry.title ? '：' + entry.title : '')
+      else if (parsed.kind === 'monitoring') title = '建议 · 监测' + (entry && entry.title ? '：' + entry.title : '')
+      else title = '建议 · ' + (deepShortText(entry && (entry.title || entry.system || entry.text), 18) || parsed.kind)
+      const detail = entry && typeof entry === 'object' ? String(entry.detail || entry.finding || entry.text || '') : entry === undefined || entry === null ? '' : String(entry)
+      return { key: parsed.kind + '.' + parsed.index, kind: parsed.kind, index: parsed.index, title, detail, path: raw }
+    }
+
+    function buildDeepContext(result, evidence) {
+      const safeResult = result && typeof result === 'object' ? result : {}
+      const safeEvidence = evidence && typeof evidence === 'object' ? evidence : {}
+      const rawHypotheses = asArray(safeResult.hypotheses).filter((item) => item && typeof item === 'object')
+      const hypotheses = rawHypotheses
+        .map((item, index) => ({ item, index }))
+        .sort((left, right) => deepUrgencyInfo(left.item.urgency).rank - deepUrgencyInfo(right.item.urgency).rank || left.index - right.index)
+        .map((entry, index) => Object.assign({}, entry.item, {
+          __key: entry.item.id ? String(entry.item.id) : 'idx-' + entry.index,
+          __hid: 'H' + (index + 1),
+        }))
+      const citations = asArray(safeResult.citations).filter((item) => item && typeof item === 'object')
+      const citationById = new Map()
+      const byId = new Map()
+      const evidenceIndexById = new Map()
+      const ensure = (eventId) => {
+        let item = byId.get(eventId)
+        if (!item) {
+          item = { id: eventId, kind: '', date: '', label: '', quotes: [], citations: [], relations: [], advicePaths: [], cited: false }
+          byId.set(eventId, item)
+        }
+        return item
+      }
+      const absorb = (item, meta) => {
+        if (!item || !meta || typeof meta !== 'object') return
+        if (meta.kind === 'record' || meta.kind === 'memory') item.kind = meta.kind
+        if (meta.date && !item.date) item.date = String(meta.date)
+        if (meta.label && !item.label) item.label = String(meta.label)
+        if (meta.quote) {
+          const quote = String(meta.quote)
+          if (quote && item.quotes.indexOf(quote) === -1) item.quotes.push(quote)
+        }
+      }
+      citations.forEach((citation, index) => {
+        const eventId = String(citation.eventId || citation.id || '')
+        if (!eventId) return
+        const item = ensure(eventId)
+        absorb(item, citation)
+        item.cited = true
+        item.citations.push(citation)
+        if (citation.id) citationById.set(String(citation.id), citation)
+        if (!evidenceIndexById.has(eventId)) evidenceIndexById.set(eventId, index + 1)
+      })
+      const hypEvidenceByKey = {}
+      hypotheses.forEach((hypothesis) => {
+        const list = []
+        const addRefs = (refs, relation) => {
+          asArray(refs).forEach((ref) => {
+            if (!ref || typeof ref !== 'object') return
+            const eventId = String(ref.eventId || ref.id || '')
+            if (!eventId) return
+            const item = ensure(eventId)
+            absorb(item, ref)
+            item.cited = true
+            if (!item.relations.some((rel) => rel.conclusionId === 'hyp:' + hypothesis.__key && rel.relation === relation)) {
+              item.relations.push({ conclusionId: 'hyp:' + hypothesis.__key, relation, hypKey: hypothesis.__key, hid: hypothesis.__hid, title: hypothesis.label || '风险假设' })
+            }
+            if (!list.some((entry) => entry.eventId === eventId && entry.relation === relation)) {
+              list.push({ eventId, relation, quote: ref.quote ? String(ref.quote) : '', date: ref.date ? String(ref.date) : '', label: ref.label ? String(ref.label) : '', kind: ref.kind ? String(ref.kind) : '' })
+            }
+          })
+        }
+        addRefs(hypothesis.supporting, 'support')
+        addRefs(hypothesis.contradicting, 'contradict')
+        hypEvidenceByKey[hypothesis.__key] = list
+      })
+      const adviceEvidence = safeResult.adviceEvidence && typeof safeResult.adviceEvidence === 'object' ? safeResult.adviceEvidence : {}
+      const resolveEvidenceId = (ref) => {
+        if (ref && typeof ref === 'object') {
+          const candidate = String(ref.eventId || ref.id || '')
+          if (byId.has(candidate)) return candidate
+          if (citationById.has(candidate)) return String(citationById.get(candidate).eventId || '')
+          return ''
+        }
+        const key = String(ref === undefined || ref === null ? '' : ref)
+        if (!key) return ''
+        if (citationById.has(key)) return String(citationById.get(key).eventId || '')
+        if (byId.has(key)) return key
+        return ''
+      }
+      const adviceNodeMap = new Map()
+      const adviceEvidenceByKey = {}
+      Object.keys(adviceEvidence).forEach((rawPath) => {
+        const info = deepAdvicePathInfo(safeResult.advice, rawPath)
+        const nodeKey = info.key || String(rawPath)
+        const evidenceIds = []
+        asArray(adviceEvidence[rawPath]).forEach((ref) => {
+          const eventId = resolveEvidenceId(ref)
+          if (!eventId) return
+          if (evidenceIds.indexOf(eventId) === -1) evidenceIds.push(eventId)
+          const item = ensure(eventId)
+          item.cited = true
+          if (!item.advicePaths.some((entry) => entry.path === rawPath)) {
+            item.advicePaths.push({ path: rawPath, key: nodeKey, conclusionId: 'adv:' + nodeKey, title: info.title, detail: info.detail })
+          }
+        })
+        if (evidenceIds.length === 0) return
+        let node = adviceNodeMap.get(nodeKey)
+        if (!node) {
+          node = { id: 'adv:' + nodeKey, key: nodeKey, path: rawPath, kind: info.kind, index: info.index, title: info.title, detail: info.detail, evidenceIds: [] }
+          adviceNodeMap.set(nodeKey, node)
+        }
+        evidenceIds.forEach((eventId) => { if (node.evidenceIds.indexOf(eventId) === -1) node.evidenceIds.push(eventId) })
+        const existing = adviceEvidenceByKey[nodeKey]
+        if (!existing) adviceEvidenceByKey[nodeKey] = evidenceIds.slice()
+        else evidenceIds.forEach((eventId) => { if (existing.indexOf(eventId) === -1) existing.push(eventId) })
+      })
+      const kindOrder = { risks: 0, systems: 1, trend: 2, diet: 3, fitness: 4, monitoring: 5 }
+      const adviceNodesAll = Array.from(adviceNodeMap.values()).sort((left, right) => {
+        const leftOrder = kindOrder[left.kind] === undefined ? 9 : kindOrder[left.kind]
+        const rightOrder = kindOrder[right.kind] === undefined ? 9 : kindOrder[right.kind]
+        return leftOrder - rightOrder || left.index - right.index || String(left.key).localeCompare(String(right.key))
+      })
+      const sources = asArray(safeEvidence.sources).filter((item) => item && typeof item === 'object')
+      const sourcesById = new Map()
+      sources.forEach((source) => {
+        const id = String(source.id || source.eventId || '')
+        if (!id) return
+        const item = ensure(id)
+        absorb(item, source)
+        sourcesById.set(id, source)
+      })
+      const timelineEntries = []
+      const seenTimeline = new Set()
+      const pushTimeline = (entry) => {
+        const id = String(entry && entry.id ? entry.id : '')
+        if (!id || !entry.date || seenTimeline.has(id)) return
+        seenTimeline.add(id)
+        timelineEntries.push({ id, kind: entry.kind === 'memory' ? 'memory' : 'record', date: String(entry.date), label: entry.label ? String(entry.label) : '' })
+      }
+      sources.forEach((source) => pushTimeline({ id: source.id || source.eventId, kind: source.kind, date: source.date, label: source.label || source.title }))
+      let timelineDerived = false
+      if (timelineEntries.length === 0) {
+        timelineDerived = true
+        byId.forEach((item) => {
+          if (item.cited && item.date) pushTimeline({ id: item.id, kind: item.kind, date: item.date, label: item.label || deepShortText(item.quotes[0], 28) })
+        })
+      }
+      timelineEntries.sort((left, right) => String(left.date).localeCompare(String(right.date)))
+      return {
+        result: safeResult, evidence: safeEvidence, hypotheses, hypEvidenceByKey, citations, citationById, byId, evidenceIndexById,
+        adviceEvidenceByKey, adviceNodesAll, timelineEntries, timelineDerived, sourcesById, sourcesKnown: sources.length > 0,
+      }
+    }
+
+    function deepAdviceEvidenceIds(ctx, kind, index) {
+      const key = String(kind) + '.' + String(index)
+      const list = ctx && ctx.adviceEvidenceByKey ? ctx.adviceEvidenceByKey[key] : null
+      return Array.isArray(list) ? list : []
+    }
+
+    function deepTraceActivity(trace) {
+      const entries = asArray(trace)
+      const rows = []
+      let lastStepEntry = null
+      let stepCount = 0
+      let toolIndex = 0
+      let snapshotRow = null
+      entries.forEach((entry, entryIndex) => {
+        if (!entry || typeof entry !== 'object') return
+        if (entry.type === 'snapshot') {
+          snapshotRow = { label: '准备证据快照', resultSummary: entry.summary ? String(entry.summary) : '', durationMs: Number(entry.durationMs) }
+          return
+        }
+        if (entry.type !== 'step') return
+        stepCount += 1
+        lastStepEntry = entry
+        const stepNo = Number(entry.step) > 0 ? Number(entry.step) : stepCount
+        asArray(entry.tools).forEach((tool) => {
+          if (!tool || typeof tool !== 'object') return
+          toolIndex += 1
+          const durationMs = Number(tool.durationMs)
+          rows.push({
+            key: 'tool-' + entryIndex + '-' + toolIndex, stepNo,
+            label: tool.label ? String(tool.label) : tool.name ? String(tool.name) : '只读检索',
+            resultSummary: tool.resultSummary ? String(tool.resultSummary) : '',
+            argsSummary: tool.argsSummary ? String(tool.argsSummary) : '',
+            durationMs: Number.isFinite(durationMs) ? durationMs : undefined,
+            // A tool entry is appended before it finishes; the persisted trace
+            // only gains durationMs/resultSummary once the call settles.
+            status: tool.status === 'error' ? 'error' : tool.status === 'running' || !Number.isFinite(durationMs) ? 'running' : 'ok',
+          })
+        })
+      })
+      const lastTools = lastStepEntry ? asArray(lastStepEntry.tools).length : 0
+      return {
+        rows, snapshotRow, stepCount, lastStepNo: lastStepEntry && Number(lastStepEntry.step) > 0 ? Number(lastStepEntry.step) : stepCount,
+        lastStepHasTools: lastTools > 0,
+      }
+    }
+
+    // ---------------------------------------------------------- running view
+    function DeepRunningView(props) {
+      const view = props.view && typeof props.view === 'object' ? props.view : {}
+      const personName = props.personName || '当前成员'
+      const progress = view.progress && typeof view.progress === 'object' ? view.progress : {}
+      const budget = view.budget && typeof view.budget === 'object' ? view.budget : {}
+      const evidence = view.evidence && typeof view.evidence === 'object' ? view.evidence : {}
+      const trace = asArray(view.trace)
+      const [confirming, setConfirming] = useState(false)
+      const [stopping, setStopping] = useState(false)
+      const timerRef = useRef(null)
+      const aliveRef = useRef(true)
+      const now = useDeepNow(Boolean(view.id))
+
+      useEffect(() => {
+        aliveRef.current = true
+        return () => {
+          aliveRef.current = false
+          if (timerRef.current) clearTimeout(timerRef.current)
+        }
+      }, [])
+
+      const limitMs = deepFirstPositive([budget.timeLimitMs, progress.timeLimitMs], 120000)
+      const softWarnMs = deepFirstPositive([budget.softWarnMs, progress.softWarnMs], 90000)
+      const maxSteps = deepFirstPositive([budget.maxSteps, progress.maxSteps], 6)
+      const maxToolCalls = deepFirstPositive([budget.maxToolCalls, progress.maxToolCalls], 10)
+      const steps = Math.max(0, Number(progress.steps) || 0)
+      const toolCalls = Math.max(0, Number(progress.toolCalls) || 0)
+      const startedMs = deepParseTime(view.startedAt) || deepParseTime(view.createdAt)
+      const derivedElapsed = startedMs > 0 ? Math.max(0, now - startedMs) : 0
+      const reportedElapsed = Number(progress.elapsedMs)
+      const elapsedMs = Math.max(Number.isFinite(reportedElapsed) && reportedElapsed > 0 ? reportedElapsed : 0, derivedElapsed)
+      const limitSec = Math.round(limitMs / 1000)
+      const elapsedSec = Math.floor(elapsedMs / 1000)
+      const softSec = Math.round(softWarnMs / 1000)
+      const nearLimit = elapsedMs >= softWarnMs
+      const ratio = deepClamp(elapsedMs / limitMs, 0, 1)
+      const ringRadius = 22
+      const ringCircumference = 2 * Math.PI * ringRadius
+      const ringColor = nearLimit ? C.warn : C.brand
+      const reduced = deepReducedMotion()
+      const activity = deepTraceActivity(trace)
+      const rows = activity.rows.slice(-8)
+      const hiddenRows = Math.max(0, activity.rows.length - rows.length)
+      const recordCount = Number.isFinite(Number(evidence.recordCount)) ? Number(evidence.recordCount) : null
+      const eventCount = Number.isFinite(Number(evidence.eventCount)) ? Number(evidence.eventCount) : null
+      const snapshotSummary = [
+        recordCount !== null ? recordCount + ' 条记录' : '',
+        eventCount !== null ? eventCount + ' 条长期记忆' : '',
+      ].filter(Boolean).join(' · ')
+      const activeStepNo = Math.min(maxSteps, Math.max(1, activity.lastStepHasTools ? activity.lastStepNo + 1 : (activity.lastStepNo || steps || 1)))
+      const activeLabel = activity.stepCount === 0 && steps === 0 ? '等待模型返回…' : '正在分析第 ' + activeStepNo + ' 步…'
+      const stages = [
+        { key: 'snapshot', label: '证据快照', state: 'done' },
+        { key: 'agent', label: 'Agent 只读检索与分析', state: 'active' },
+        { key: 'save', label: '校验并保存', state: 'pending' },
+      ]
+
+      const handleStop = async () => {
+        if (stopping || typeof props.onCancel !== 'function') return
+        if (!confirming) {
+          setConfirming(true)
+          if (timerRef.current) clearTimeout(timerRef.current)
+          timerRef.current = setTimeout(() => { if (aliveRef.current) setConfirming(false) }, 3000)
+          return
+        }
+        if (timerRef.current) clearTimeout(timerRef.current)
+        setConfirming(false)
+        setStopping(true)
+        try {
+          await props.onCancel(view.id)
+        } catch {}
+        if (aliveRef.current) setStopping(false)
+      }
+
+      const feedRow = (row) => {
+        const failed = row.status === 'error'
+        const running = row.status === 'running'
+        const color = failed ? C.err : running ? C.brand : C.ok
+        const rightText = running
+          ? '进行中…'
+          : [row.resultSummary, deepFormatToolDuration(row.durationMs)].filter(Boolean).join(' · ')
+        return h('div', { key: row.key, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 11px', borderBottom: '1px solid ' + C.border, fontSize: 12, minWidth: 0 } },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 } },
+            h('span', { 'aria-hidden': true, style: { width: 18, height: 18, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, background: deepWithAlpha(color, 12), color } }, running ? h(DeepSpinner, { size: 11, color }) : h(DeepIcon, { name: failed ? 'alert' : 'check', size: 11 })),
+            h('span', { title: row.label, style: { fontWeight: 500, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.label)),
+          h('span', { style: { color: failed ? C.err : running ? C.brand : C.sub, fontSize: 11, flexShrink: 0, maxWidth: '52%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }, title: rightText || undefined }, rightText || (failed ? '失败' : '')))
+      }
+
+      return h('div', null,
+        h('div', { style: DS.head },
+          h('div', { style: DS.headText },
+            h('h2', { style: DS.title }, '深度分析', h(DeepAgentBadge), h(DeepLiveDot)),
+            h('div', { style: DS.meta },
+              deepMetaParts([
+                personName,
+                '目标：' + deepTargetLabel(view),
+                deepModelText(view.model) ? '模型 ' + deepModelText(view.model) : null,
+                evidence.hash ? h(React.Fragment, null, '快照 ', h('span', { style: DS.mono }, deepShortHash(evidence.hash, 8))) : null,
+              ]))),
+          h('div', { style: DS.actions },
+            h(Button, { small: true, onClick: props.onOpenHistory, 'data-deep-history-trigger': '1' }, h(DeepIcon, { name: 'history', size: 12 }), '历史分析 (' + (props.historyCount || 0) + ')'),
+            h(Button, {
+              small: true, disabled: stopping, onClick: () => { void handleStop() },
+              'aria-label': confirming ? '确认停止深度分析' : '停止分析',
+              title: confirming ? '再次点击确认停止；本次分析不会保存结论' : '停止本次分析，不会保存半成品结论',
+              style: confirming ? { color: C.warn, borderColor: C.warn, background: deepWithAlpha(C.warn, 9) } : {},
+            }, stopping ? h(DeepSpinner, { size: 11, color: C.warn }) : h(DeepIcon, { name: confirming ? 'alert' : 'stop', size: 12 }), stopping ? '正在停止…' : confirming ? '确认停止分析？' : '停止分析'))),
+        h('div', { style: Object.assign({}, DS.card, { padding: '18px 18px 16px' }), role: 'region', 'aria-label': '深度分析运行进度' },
+          h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 14 } },
+            h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 15, fontWeight: 650 } }, h(DeepLiveDot), '正在只读分析中…'),
+            h('div', { style: DS.wrap },
+              h(Chip, { tone: 'idle' }, '只读模式'),
+              h(Chip, { tone: 'brand' }, '独立会话'))),
+          h('div', {
+            role: 'group',
+            'aria-label': '分析阶段：证据快照已完成；Agent 只读检索与分析进行中；校验并保存等待中',
+            style: { display: 'flex', alignItems: 'center', gap: 0, margin: '2px 0 14px', overflowX: 'auto', paddingBottom: 3, minWidth: 0 },
+          },
+            stages.map((stage, index) => h(React.Fragment, { key: stage.key },
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: 7, flexShrink: 0, fontSize: 12, color: stage.state === 'pending' ? C.sub : C.text, fontWeight: stage.state === 'active' ? 600 : 400, whiteSpace: 'nowrap' } },
+                h('span', {
+                  'aria-hidden': true,
+                  style: {
+                    width: 20, height: 20, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, fontSize: 10, fontWeight: 650, boxSizing: 'border-box',
+                    border: '1.5px solid ' + (stage.state === 'done' ? deepWithAlpha(C.ok, 40) : stage.state === 'active' ? C.brand : C.border2),
+                    background: stage.state === 'done' ? deepWithAlpha(C.ok, 12) : stage.state === 'active' ? deepWithAlpha(C.brand, 9) : C.layer,
+                    color: stage.state === 'done' ? C.ok : stage.state === 'active' ? C.brand : C.sub,
+                  },
+                }, stage.state === 'done' ? h(DeepIcon, { name: 'check', size: 11 }) : stage.state === 'active' ? h(DeepLiveDot) : String(index + 1)),
+                stage.label),
+              index < stages.length - 1 ? h('span', { 'aria-hidden': true, style: { flex: 1, minWidth: 12, height: 1, margin: '0 9px', background: stage.state === 'done' ? deepWithAlpha(C.ok, 45) : C.border2 } }) : null))),
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap', padding: '12px 0 6px', borderTop: '1px solid ' + C.border } },
+            h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 } },
+              h('div', { style: { position: 'relative', width: 58, height: 58, flexShrink: 0 }, role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': limitSec, 'aria-valuenow': Math.min(elapsedSec, limitSec), 'aria-label': '已用时间 ' + elapsedSec + ' 秒，上限 ' + limitSec + ' 秒' },
+                h('svg', { viewBox: '0 0 58 58', width: 58, height: 58, 'aria-hidden': 'true', style: { display: 'block', transform: 'rotate(-90deg)' } },
+                  h('circle', { cx: 29, cy: 29, r: ringRadius, fill: 'none', stroke: C.layer2, strokeWidth: 5 }),
+                  h('circle', { cx: 29, cy: 29, r: ringRadius, fill: 'none', stroke: ringColor, strokeWidth: 5, strokeLinecap: 'round', strokeDasharray: ringCircumference.toFixed(2), strokeDashoffset: (ringCircumference * (1 - ratio)).toFixed(2), style: { transition: reduced ? 'none' : 'stroke-dashoffset 0.4s ease' } })),
+                h('div', { style: { position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 650, lineHeight: 1.15, fontVariantNumeric: 'tabular-nums' } },
+                  deepFormatClock(elapsedSec),
+                  h('small', { style: { fontSize: 8.5, color: C.sub, fontWeight: 400 } }, '/ ' + deepFormatClock(limitSec)))),
+              h('div', { style: { display: 'flex', flexDirection: 'column', gap: 1 } },
+                h('span', { style: { fontSize: 10.5, color: C.sub } }, '已用时间'),
+                h('span', { style: { fontSize: 14, fontWeight: 650, fontVariantNumeric: 'tabular-nums' } }, Math.floor(elapsedSec) + ' 秒 ', h('small', { style: { fontSize: 11, fontWeight: 400, color: C.sub } }, '/ 上限 ' + limitSec + ' 秒')))),
+            h('div', { style: { display: 'flex', flexDirection: 'column', gap: 1 } },
+              h('span', { style: { fontSize: 10.5, color: C.sub } }, '模型步数'),
+              h('span', { style: { fontSize: 14, fontWeight: 650, fontVariantNumeric: 'tabular-nums' } }, steps + ' ', h('small', { style: { fontSize: 11, fontWeight: 400, color: C.sub } }, '/ ' + maxSteps + ' 步'))),
+            h('div', { style: { display: 'flex', flexDirection: 'column', gap: 1 } },
+              h('span', { style: { fontSize: 10.5, color: C.sub } }, '只读检索'),
+              h('span', { style: { fontSize: 14, fontWeight: 650, fontVariantNumeric: 'tabular-nums' } }, toolCalls + ' ', h('small', { style: { fontSize: 11, fontWeight: 400, color: C.sub } }, '/ ' + maxToolCalls + ' 次'))),
+            snapshotSummary ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 1 } },
+              h('span', { style: { fontSize: 10.5, color: C.sub } }, '证据快照'),
+              h('span', { style: { fontSize: 14, fontWeight: 650 } }, snapshotSummary)) : null,
+            h('div', { style: { marginLeft: 'auto', fontSize: 11, color: nearLimit ? C.warn : C.sub, textAlign: 'right', lineHeight: 1.5 } },
+              nearLimit ? '接近时间上限，正在等待收尾…' : softSec + ' 秒后会提示接近上限',
+              h('br'),
+              limitSec + ' 秒自动停止')),
+          h('div', { role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': limitSec, 'aria-valuenow': Math.min(elapsedSec, limitSec), 'aria-label': '已用时间占时间上限', style: { height: 5, borderRadius: 999, background: C.layer2, overflow: 'hidden', margin: '8px 0 14px' } },
+            h('span', { 'aria-hidden': true, className: 'hm-deep-anim', style: { display: 'block', height: '100%', width: (ratio * 100).toFixed(1) + '%', borderRadius: 999, background: ringColor, transition: reduced ? 'none' : 'width 0.4s ease' } })),
+          h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', fontSize: 11, color: C.sub, marginBottom: 6 } },
+            h('span', { style: { fontWeight: 600 } }, '实时检索活动'),
+            h('span', null, '可切换到其他页面，完成后结果会保留')),
+          h('div', { role: 'log', 'aria-live': 'off', 'aria-label': '实时检索活动', style: { border: '1px solid ' + C.border, borderRadius: 10, overflow: 'hidden', background: C.layer } },
+            hiddenRows > 0 ? h('div', { style: { padding: '6px 11px', fontSize: 10.5, color: C.sub, borderBottom: '1px solid ' + C.border, background: C.layer2 } }, '仅显示最近 8 条活动（共 ' + activity.rows.length + ' 条）') : null,
+            rows.length === 0 && activity.snapshotRow ? h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 11px', borderBottom: '1px solid ' + C.border, fontSize: 12 } },
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 } },
+                h('span', { 'aria-hidden': true, style: { width: 18, height: 18, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, background: deepWithAlpha(C.ok, 12), color: C.ok } }, h(DeepIcon, { name: 'check', size: 11 })),
+                h('span', { style: { fontWeight: 500 } }, activity.snapshotRow.label)),
+              h('span', { style: { color: C.sub, fontSize: 11, flexShrink: 0, textAlign: 'right' } }, [activity.snapshotRow.resultSummary, snapshotSummary].filter(Boolean).join(' · '))) : null,
+            rows.map(feedRow),
+            h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 11px', fontSize: 12 } },
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 } },
+                h('span', { 'aria-hidden': true, style: { width: 18, height: 18, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 } }, h(DeepSpinner, { size: 12, color: ringColor })),
+                h('span', { style: { fontWeight: 500, color: nearLimit ? C.warn : C.text } }, activeLabel)),
+              h('span', { style: { color: C.sub, fontSize: 11, flexShrink: 0 } }, nearLimit ? '等待收尾…' : '进行中…'))),
+          h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 7, color: C.sub, fontSize: 11.5, lineHeight: 1.6, marginTop: 12 } },
+            h('span', { 'aria-hidden': true, style: { color: C.ok, flexShrink: 0, marginTop: 2 } }, h(DeepIcon, { name: 'shield', size: 14 })),
+            h('span', null, '只读分析中，不会修改你的健康记录、建议或假设。急症规则提示始终独立生效；如有持续或加重的不适，请不要等待分析结果，直接就医。'))))
+    }
+
+    // ---------------------------------------------------------- summary card
+    function DeepSummaryCard(props) {
+      const view = props && props.view && typeof props.view === 'object' ? props.view : {}
+      const result = props && props.result && typeof props.result === 'object' ? props.result : {}
+      const advice = result.advice && typeof result.advice === 'object' ? result.advice : {}
+      const evidence = view.evidence && typeof view.evidence === 'object' ? view.evidence : {}
+      const hypotheses = asArray(result.hypotheses).filter((item) => item && typeof item === 'object')
+      const systems = asArray(advice.systems).filter((item) => item && typeof item === 'object')
+      const citations = asArray(result.citations).filter((item) => item && typeof item === 'object')
+      const validation = view.validation && typeof view.validation === 'object' ? view.validation : null
+      const level = result.overallRiskLevel || advice.overallRiskLevel || view.overallRiskLevel || ''
+      const focusCount = systems.filter((system) => system.status === '关注').length
+      const discussCount = hypotheses.filter((hypothesis) => ['emergency', 'urgent', 'see-doctor'].indexOf(hypothesis.urgency) >= 0).length
+      const counts = {}
+      for (const group of DEEP_URGENCY) counts[group.key] = 0
+      hypotheses.forEach((hypothesis) => { counts[deepUrgencyInfo(hypothesis.urgency).key] += 1 })
+      const activeGroup = props && props.groupFilter && counts[props.groupFilter] > 0 ? props.groupFilter : ''
+      const levelColor = deepLevelColor(level)
+      const summaryText = result.summary || advice.summary || '本次结果没有提供摘要。'
+      const finishedStamp = formatStamp(view.finishedAt || view.createdAt)
+      const durationText = deepFormatDuration(deepViewDurationMs(view))
+      const recordCount = Number.isFinite(Number(evidence.recordCount)) ? Number(evidence.recordCount) : null
+      const eventCount = Number.isFinite(Number(evidence.eventCount)) ? Number(evidence.eventCount) : null
+      const targetDate = evidence.targetDate ? String(evidence.targetDate) : ''
+      const overlap = view.overlap && typeof view.overlap === 'object' ? view.overlap : null
+      let coverage = null
+      if (overlap) {
+        const quickCount = Array.isArray(overlap.quickEvidenceIds)
+          ? overlap.quickEvidenceIds.length
+          : Number.isFinite(Number(overlap.quickCitedCount)) ? Number(overlap.quickCitedCount) : 0
+        const citedCount = Number.isFinite(Number(overlap.citedEvidenceCount)) ? Number(overlap.citedEvidenceCount) : citations.length
+        const newCount = Number.isFinite(Number(overlap.newEvidenceCount)) ? Number(overlap.newEvidenceCount) : 0
+        coverage = { quickCount, citedCount, newCount }
+      }
+      const facts = []
+      if (coverage) {
+        facts.push({
+          key: 'coverage', label: '证据覆盖',
+          node: h('span', { style: DS.wrap },
+            h(Chip, { tone: 'idle' }, '快速结果 ' + coverage.quickCount + ' 条'),
+            h('span', { 'aria-hidden': true, style: { color: C.idle } }, '→'),
+            h(Chip, { tone: 'brand' }, '本次 ' + coverage.citedCount + ' 条'),
+            h('span', { style: DS.tiny }, '新增 ' + coverage.newCount + ' 条来源')),
+        })
+      } else if (citations.length > 0) {
+        facts.push({ key: 'coverage', label: '引用证据', node: h(Chip, { tone: 'brand' }, '本次引用 ' + citations.length + ' 条') })
+      }
+      if (recordCount !== null || eventCount !== null) {
+        facts.push({
+          key: 'snapshot', label: '本次快照',
+          node: h('span', { style: { fontSize: 12, fontWeight: 600 } },
+            [recordCount !== null ? recordCount + ' 条记录' : '', eventCount !== null ? eventCount + ' 条长期记忆' : ''].filter(Boolean).join(' · ') + (targetDate ? ' · 截止 ' + targetDate : '')),
+        })
+      }
+      if (validation && validation.checked) {
+        const checkedCount = Number.isFinite(Number(validation.citations)) ? Number(validation.citations) : citations.length
+        const warnings = asArray(validation.warnings).filter(Boolean)
+        facts.push({
+          key: 'validation', label: '引用校验',
+          node: h('span', { style: DS.wrap },
+            h('span', { style: { fontSize: 12, fontWeight: 600 } }, '已校验 ' + checkedCount + ' 条引用'),
+            warnings.length > 0 ? h(Chip, { tone: 'warn' }, warnings.length + ' 条提示') : null),
+        })
+      }
+      const toggleGroup = (key) => { if (props && typeof props.onToggleGroup === 'function') props.onToggleGroup(key) }
+      return h('div', {
+        role: 'region', 'aria-label': '结论摘要',
+        style: Object.assign({}, DS.card, {
+          padding: '18px 18px 16px', borderColor: deepWithAlpha(C.brand, 22),
+          background: 'radial-gradient(120% 160% at 100% 0%, ' + deepWithAlpha(C.brand, 7) + ' 0%, transparent 46%), linear-gradient(180deg, color-mix(in srgb, ' + C.brand + ' 4%, ' + C.layer + '), ' + C.layer + ' 56%)',
+        }),
+      },
+        h('div', { style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
+          h('div', { style: DS.wrap },
+            level ? h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 10px', borderRadius: 999, fontSize: 12, fontWeight: 650, background: deepWithAlpha(levelColor, 13), color: levelColor } }, '总体风险：' + levelText(level)) : null,
+            h(Chip, { tone: 'idle' }, '关注系统 ' + focusCount + ' 个'),
+            h(Chip, { tone: 'brand' }, '建议与医生讨论 ' + discussCount + ' 个方向'),
+            h('span', { style: DS.tiny }, '共 ' + hypotheses.length + ' 个方向')),
+          h('span', { style: DS.tiny }, [finishedStamp ? '完成于 ' + finishedStamp : '', durationText ? '用时 ' + durationText : ''].filter(Boolean).join(' · '))),
+        h('div', { style: { fontSize: 13.5, lineHeight: 1.7, margin: '10px 0 12px', whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: C.text } }, summaryText),
+        facts.length > 0 ? h('div', { style: { display: 'flex', gap: '10px 22px', flexWrap: 'wrap', padding: '10px 0 12px', borderTop: '1px solid color-mix(in srgb, ' + C.brand + ' 10%, ' + C.border + ')' } },
+          facts.map((fact) => h('div', { key: fact.key, style: { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 } },
+            h('span', { style: { fontSize: 10.5, color: C.sub } }, fact.label),
+            h('div', { style: { fontSize: 13, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 } }, fact.node)))) : null,
+        h('div', { style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', fontSize: 10.5, color: C.sub, marginBottom: 5 } },
+          h('span', null, '风险分层（按假设紧急度）'),
+          h('span', null, activeGroup ? '已筛选：' + deepUrgencyInfo(activeGroup).label : '点击分组可筛选下方假设')),
+        h('div', {
+          role: 'img',
+          'aria-label': '风险分层：' + DEEP_URGENCY.map((group) => group.label + ' ' + counts[group.key]).join('，'),
+          style: { display: 'flex', height: 8, borderRadius: 999, overflow: 'hidden', gap: 2, background: C.layer2 },
+        },
+          DEEP_URGENCY.map((group) => h('div', {
+            key: group.key, title: group.label + ' ' + counts[group.key],
+            style: {
+              flexGrow: counts[group.key] > 0 ? counts[group.key] : 0.55, flexBasis: 0,
+              minWidth: counts[group.key] > 0 ? 6 : 12, borderRadius: 999,
+              background: counts[group.key] > 0 ? group.color : C.border2, opacity: counts[group.key] > 0 ? 1 : 0.5,
+            },
+          }))),
+        h('div', { role: 'group', 'aria-label': '按紧急度筛选下方风险假设', style: { display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 7, alignItems: 'center' } },
+          DEEP_URGENCY.map((group) => {
+            const count = counts[group.key]
+            const active = activeGroup === group.key
+            return h('button', {
+              key: group.key, type: 'button', className: 'hm-deep-focusable', 'aria-pressed': active ? 'true' : 'false', disabled: count === 0,
+              title: count === 0 ? group.label + '：0 条' : '筛选 ' + group.label + '（' + count + ' 条）',
+              onClick: () => { if (count > 0) toggleGroup(group.key) },
+              style: {
+                display: 'inline-flex', alignItems: 'center', gap: 5, padding: '2px 9px', borderRadius: 999, fontSize: 11, lineHeight: 1.7, fontFamily: 'inherit',
+                cursor: count > 0 ? 'pointer' : 'default', opacity: active ? 1 : count > 0 ? 0.92 : 0.5,
+                color: active ? group.color : count > 0 ? C.text : C.sub,
+                background: active ? deepWithAlpha(group.color, 12) : C.layer2,
+                border: '1px solid ' + (active ? deepWithAlpha(group.color, 36) : 'transparent'),
+              },
+            }, h('span', { 'aria-hidden': true, style: { width: 6, height: 6, borderRadius: '50%', background: group.color, flexShrink: 0 } }), group.label + ' ' + count)
+          }),
+          activeGroup ? h('button', { type: 'button', className: 'hm-deep-focusable', onClick: () => { if (props && typeof props.onClearGroup === 'function') props.onClearGroup() }, style: Object.assign({}, DS.linkBtn, { marginLeft: 2 }) }, '清除筛选') : null),
+        h(DeepSafetyNote))
+    }
+
+    // --------------------------------------------------------- timeline strip
+    function DeepTimelineStrip(props) {
+      const ctx = props && props.ctx ? props.ctx : null
+      const [citedOnly, setCitedOnly] = useState(false)
+      if (!ctx) return null
+      const allEntries = asArray(ctx.timelineEntries)
+        .map((entry) => Object.assign({}, entry, {
+          time: deepParseTime(String(entry.date || '').slice(0, 10) + 'T00:00:00'),
+          cited: Boolean(ctx.byId.get(entry.id) && ctx.byId.get(entry.id).cited),
+        }))
+        .filter((entry) => Number.isFinite(entry.time) && entry.time > 0)
+        .sort((left, right) => left.time - right.time)
+      const evidence = ctx.evidence || {}
+      const targetDate = evidence.targetDate ? String(evidence.targetDate).slice(0, 10) : ''
+      const sorted = allEntries.slice()
+      if (sorted.length === 0) {
+        return h('div', { style: Object.assign({}, DS.card, { marginBottom: 0 }) },
+          h('div', { style: DS.headRow }, h('div', { style: DS.cardTitle }, h(DeepIcon, { name: 'timeline', size: 15, style: { color: C.brand } }), '证据时间线')),
+          h('div', { style: DS.tiny }, '本次结果没有可用于时间线的证据日期。'))
+      }
+      let refTime = targetDate ? deepParseTime(targetDate + 'T00:00:00') : 0
+      if (!refTime) refTime = sorted[sorted.length - 1].time
+      const boundary = new Date(refTime)
+      boundary.setMonth(boundary.getMonth() - 6)
+      const cutoff = boundary.getTime()
+      let windowLabel = '近 6 个月'
+      let windowed = sorted.filter((entry) => entry.time >= cutoff && entry.time <= refTime + 86400000 - 1)
+      if (windowed.length < 3) {
+        windowed = sorted.slice(-12)
+        windowLabel = '最近节点'
+      }
+      if (windowed.length > 20) windowed = windowed.slice(-20)
+      const capped = windowed
+      const minT = capped[0].time
+      const maxT = capped[capped.length - 1].time
+      const span = maxT - minT
+      const points = capped.map((entry, index) => ({
+        ...entry,
+        left: span > 0 ? 10 + ((entry.time - minT) / span) * 80 : capped.length > 1 ? 10 + (index / (capped.length - 1)) * 80 : 50,
+      }))
+      const sameTime = new Map()
+      points.forEach((point) => {
+        const list = sameTime.get(point.time) || []
+        list.push(point)
+        sameTime.set(point.time, list)
+      })
+      if (span > 0) {
+        sameTime.forEach((list) => {
+          if (list.length < 2) return
+          const base = list[0].left
+          const step = 5
+          list.forEach((point, index) => { point.left = deepClamp(base + (index - (list.length - 1) / 2) * step, 5, 95) })
+        })
+      }
+      const visiblePoints = citedOnly ? points.filter((point) => point.cited) : points
+      const hasUncited = points.some((point) => !point.cited)
+      const minYear = new Date(minT).getFullYear()
+      const maxYear = new Date(maxT).getFullYear()
+      const monthLabelOf = (date) => (minYear !== maxYear ? String(date.getFullYear()).slice(2) + '年' : '') + (date.getMonth() + 1) + ' 月'
+      const tickTimes = [minT]
+      if (span > 0) {
+        const cursor = new Date(minT)
+        cursor.setDate(1)
+        cursor.setHours(0, 0, 0, 0)
+        cursor.setMonth(cursor.getMonth() + 1)
+        while (cursor.getTime() < maxT - 2 * 86400000 && tickTimes.length < 14) {
+          tickTimes.push(cursor.getTime())
+          cursor.setMonth(cursor.getMonth() + 1)
+        }
+        if (tickTimes.length < 2 && maxT - minT > 3 * 86400000) tickTimes.push(maxT)
+      }
+      let tickSample = tickTimes
+      if (tickSample.length > 7) {
+        const step = Math.ceil(tickSample.length / 6)
+        const sampled = tickSample.filter((_time, index) => index % step === 0)
+        if (sampled[sampled.length - 1] !== tickSample[tickSample.length - 1]) sampled.push(tickSample[tickSample.length - 1])
+        tickSample = sampled
+      }
+      const tickByLabel = new Map()
+      tickSample.forEach((time) => {
+        const label = monthLabelOf(new Date(time))
+        if (!tickByLabel.has(label)) tickByLabel.set(label, time)
+      })
+      let ticks = Array.from(tickByLabel.entries()).map(([label, time], index) => ({
+        key: 'tick-' + index,
+        left: span > 0 ? 10 + ((time - minT) / span) * 80 : 50,
+        label,
+      }))
+      if (ticks.length === 1) ticks = [Object.assign({}, ticks[0], { left: 50 })]
+      return h('div', { style: Object.assign({}, DS.card, { marginBottom: 0 }) },
+        h('div', { style: DS.headRow },
+          h('div', { style: DS.cardTitle },
+            h(DeepIcon, { name: 'timeline', size: 15, style: { color: C.brand } }),
+            '证据时间线',
+            h('span', { style: DS.cardSub }, windowLabel + ' · 共 ' + visiblePoints.length + ' 个节点' + (ctx.timelineDerived ? ' · 仅包含被引用证据' : ''))),
+          hasUncited ? h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, color: C.sub, cursor: 'pointer', userSelect: 'none' } },
+            h('input', { type: 'checkbox', checked: citedOnly, onChange: (event) => setCitedOnly(event.target.checked === true), style: { accentColor: C.brand, margin: 0 } }),
+            '仅看引用证据') : (ctx.timelineDerived ? null : h('span', { style: DS.tiny }, '所示均被引用'))),
+        visiblePoints.length === 0
+          ? h('div', { style: { padding: '18px 4px', color: C.sub, fontSize: 12 } }, '当前没有被本次结论引用的证据节点。')
+          : h('div', { style: { overflowX: 'auto', paddingBottom: 2 } },
+            h('div', { role: 'group', 'aria-label': '证据时间线节点，按日期排列', style: { position: 'relative', height: 114, minWidth: Math.max(480, points.length * 104), margin: '2px 0 0' } },
+              ticks.map((tick) => h('span', { key: tick.key, 'aria-hidden': true, style: { position: 'absolute', left: tick.left.toFixed(2) + '%', top: 0, transform: 'translateX(-50%)', fontSize: 10, color: C.sub, whiteSpace: 'nowrap' } }, tick.label)),
+              h('div', { 'aria-hidden': true, style: { position: 'absolute', left: 0, right: 0, top: 54, height: 1, background: C.border2 } }),
+              visiblePoints.map((point, index) => {
+                const isMemory = point.kind === 'memory'
+                const selected = props.selectedEvidenceId === point.id
+                const color = isMemory ? C.warn : C.brand
+                const kindLabel = isMemory ? '长期记忆' : '健康记录'
+                const rawLabel = String(point.label || '').replace(/[（(]?\s*\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\s*[）)]?\s*$/, '').replace(/^\s*\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\s*[·:：-]?\s*/, '').trim()
+                const shortLabel = deepShortText(rawLabel || point.label || kindLabel, 10)
+                const labelColor = selected ? C.text : C.sub
+                return h(React.Fragment, { key: point.id },
+                  h('button', {
+                    type: 'button', className: 'hm-deep-focusable', 'aria-pressed': selected ? 'true' : 'false',
+                    'aria-label': point.date + '，' + kindLabel + '，' + (point.label || '未命名') + '，' + (point.cited ? '被本次结论引用' : '未被引用') + (selected ? '，当前选中' : ''),
+                    title: point.date + ' · ' + kindLabel + (point.label ? ' · ' + point.label : '') + (point.cited ? ' · 已被引用' : ' · 未引用'),
+                    onClick: () => { if (typeof props.onSelectEvidence === 'function') props.onSelectEvidence(point.id) },
+                    style: {
+                      position: 'absolute', left: point.left.toFixed(2) + '%', top: isMemory ? 49.5 : 48.5, transform: 'translateX(-50%)',
+                      width: isMemory ? 9 : 11, height: isMemory ? 9 : 11, padding: 0, margin: 0, boxSizing: 'border-box',
+                      borderRadius: isMemory ? '50%' : 3, border: '2px solid ' + C.layer, background: color, cursor: 'pointer',
+                      opacity: selected || point.cited ? 1 : 0.45,
+                      boxShadow: selected ? '0 0 0 2px ' + C.brand : point.cited ? '0 0 0 3px ' + deepWithAlpha(C.brand, 18) : 'none',
+                      zIndex: selected ? 4 : 2,
+                    },
+                  }),
+                  h('span', { 'aria-hidden': true, style: { position: 'absolute', left: point.left.toFixed(2) + '%', top: index % 2 === 0 ? 18 : 68, transform: 'translateX(-50%)', width: 86, textAlign: 'center', fontSize: 10, lineHeight: 1.35, color: labelColor, pointerEvents: 'none', zIndex: 1, opacity: point.cited ? 1 : 0.55 } },
+                    h('b', { style: { display: 'block', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: selected ? C.text : 'color-mix(in srgb, ' + C.text + ' 80%, ' + C.sub + ')' } }, shortLabel),
+                    deepShortDate(point.date)))
+              }))),
+        h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 10.5, color: C.sub, marginTop: 4 } },
+          h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 4 } }, h('span', { 'aria-hidden': true, style: { width: 8, height: 8, borderRadius: 2, background: C.brand, display: 'inline-block' } }), '健康记录'),
+          h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 4 } }, h('span', { 'aria-hidden': true, style: { width: 7, height: 7, borderRadius: '50%', background: C.warn, display: 'inline-block' } }), '长期记忆'),
+          h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 4 } }, h('span', { 'aria-hidden': true, style: { width: 10, height: 10, borderRadius: '50%', boxShadow: '0 0 0 2px ' + deepWithAlpha(C.brand, 24), display: 'inline-block' } }), '被本次结论引用'),
+          hasUncited ? h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 4, opacity: 0.7 } }, '淡点 = 未引用') : null))
+    }
+
+    // ------------------------------------------------------- system matrix
+    function DeepSystemMatrix(props) {
+      const ctx = props && props.ctx ? props.ctx : null
+      const [selectedKey, setSelectedKey] = useState('')
+      if (!ctx) return null
+      const advice = ctx.result && ctx.result.advice && typeof ctx.result.advice === 'object' ? ctx.result.advice : {}
+      const systems = asArray(advice.systems).filter((item) => item && typeof item === 'object')
+      const byKey = {}
+      const unknown = []
+      const statusRank = { '关注': 3, '正常': 2, '数据不足': 1 }
+      systems.forEach((system) => {
+        const key = deepSystemKeyFor(system.system)
+        if (!key) { unknown.push(system); return }
+        const current = byKey[key]
+        if (!current || (statusRank[system.status] || 0) > (statusRank[current.status] || 0)) byKey[key] = system
+      })
+      const covered = Object.keys(byKey).length
+      const focusCount = Object.keys(byKey).filter((key) => byKey[key].status === '关注').length
+      const selectedItem = selectedKey ? DEEP_SYSTEM_MATRIX.find((item) => item.key === selectedKey) || null : null
+      const selectedEntry = selectedKey ? byKey[selectedKey] || null : null
+      let detail = null
+      if (!selectedItem) {
+        detail = h('span', null, '点击任一系统，查看本次分析对该系统的判断与依据；灰色表示本次资料未涉及。')
+      } else if (!selectedEntry) {
+        detail = h('span', null, h('b', { style: { color: C.text, fontWeight: 600 } }, selectedItem.full), '：本次分析未涉及该系统的判断。')
+      } else {
+        detail = h('span', null,
+          h('b', { style: { color: C.text, fontWeight: 600 } }, selectedItem.full + ' · ' + (selectedEntry.status || '数据不足')),
+          selectedEntry.finding ? '　' + String(selectedEntry.finding) : '',
+          selectedEntry.advice ? h('span', { style: { display: 'block', marginTop: 2 } }, '改善方向：' + String(selectedEntry.advice)) : null)
+      }
+      return h('div', { style: Object.assign({}, DS.card, { marginBottom: 0 }) },
+        h('div', { style: DS.headRow },
+          h('div', { style: DS.cardTitle },
+            h(DeepIcon, { name: 'grid', size: 15, style: { color: C.brand } }),
+            '长寿系统关注矩阵',
+            h('span', { style: DS.cardSub }, '12 个系统 · 本次涉及 ' + covered + ' 个' + (focusCount > 0 ? ' · 关注 ' + focusCount + ' 个' : '')))),
+        DEEP_SYSTEM_LAYERS.map((layer) => h('div', { key: layer.key, style: { display: 'flex', alignItems: 'stretch', gap: 6, marginBottom: 6 } },
+          h('div', { style: { flex: '0 0 36px', width: 36, display: 'flex', flexDirection: 'column', justifyContent: 'center', fontSize: 10, lineHeight: 1.35, color: C.sub } },
+            h('b', { style: { fontWeight: 600, color: C.text } }, layer.label),
+            h('span', null, layer.sub)),
+          h('div', { style: { flex: 1, minWidth: 0, display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 5 } },
+            DEEP_SYSTEM_MATRIX.filter((item) => item.layer === layer.key).map((item) => {
+              const entry = byKey[item.key]
+              const status = entry ? (entry.status === '关注' || entry.status === '正常' || entry.status === '数据不足' ? entry.status : '数据不足') : ''
+              const kind = entry ? (status === '关注' ? 'focus' : status === '正常' ? 'ok' : 'unknown') : 'untouched'
+              const color = entry ? deepStatusColor(status) : C.idle
+              const active = selectedKey === item.key
+              const stateText = entry ? (entry.status || '数据不足') : '未涉及'
+              return h('button', {
+                key: item.key, type: 'button', className: 'hm-deep-focusable', 'aria-pressed': active ? 'true' : 'false',
+                'aria-label': item.full + '，' + stateText + (active ? '，已展开判断' : '，点击查看判断'),
+                title: item.full + ' · ' + stateText,
+                onClick: () => setSelectedKey((current) => current === item.key ? '' : item.key),
+                style: {
+                  border: '1px solid ' + (active ? C.brand : C.border), borderRadius: 8,
+                  background: active ? deepWithAlpha(C.brand, 6) : entry ? C.layer : 'transparent',
+                  padding: '6px 2px 5px', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2,
+                  minWidth: 0, font: 'inherit', color: C.text, opacity: kind === 'untouched' ? 0.68 : 1,
+                  boxShadow: active ? '0 0 0 2px ' + deepWithAlpha(C.brand, 14) : 'none',
+                },
+              },
+                h('span', { 'aria-hidden': true, style: { width: 7, height: 7, borderRadius: '50%', background: entry ? color : C.border2, boxShadow: kind === 'focus' ? '0 0 0 3px ' + deepWithAlpha(C.warn, 14) : 'none' } }),
+                h('span', { style: { fontSize: 10.5, fontWeight: 600, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, item.short),
+                h('span', { style: { fontSize: 9.5, color: kind === 'focus' ? C.warn : C.sub, fontWeight: kind === 'focus' ? 600 : 400, whiteSpace: 'nowrap' } }, stateText))
+            })))),
+        h('div', { 'aria-live': 'polite', style: { marginTop: 10, padding: '8px 10px', borderRadius: 8, background: C.layer2, color: C.sub, fontSize: 11.5, lineHeight: 1.6, minHeight: 34 } }, detail),
+        unknown.length > 0 ? h('div', { style: { marginTop: 8, fontSize: 11, color: C.sub, lineHeight: 1.6 } },
+          '模型还评估了：' + unknown.map((entry) => (entry.system || '未命名系统') + '（' + (entry.status || '—') + '）').join('、')) : null,
+        h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 10.5, color: C.sub, marginTop: 8 } },
+          h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 4 } }, h('span', { 'aria-hidden': true, style: { width: 7, height: 7, borderRadius: '50%', background: C.warn, display: 'inline-block' } }), '关注'),
+          h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 4 } }, h('span', { 'aria-hidden': true, style: { width: 7, height: 7, borderRadius: '50%', background: C.ok, display: 'inline-block' } }), '正常'),
+          h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 4 } }, h('span', { 'aria-hidden': true, style: { width: 7, height: 7, borderRadius: '50%', background: C.idle, display: 'inline-block' } }), '数据不足'),
+          h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 4 } }, h('span', { 'aria-hidden': true, style: { width: 7, height: 7, borderRadius: '50%', background: C.border2, display: 'inline-block' } }), '未涉及')))
+    }
+
+    // --------------------------------------------- evidence map & inspector
+    const DEEP_RELATION_META = {
+      support: { label: '支持', color: C.ok, dash: '' },
+      contradict: { label: '反证', color: C.warn, dash: '5 4' },
+      advice: { label: '建议引用', color: C.brand, dash: '' },
+    }
+    function deepRelationInfo(relation) {
+      return DEEP_RELATION_META[relation] || DEEP_RELATION_META.advice
+    }
+    function deepAttrEscape(value) {
+      return String(value === undefined || value === null ? '' : value).replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+    }
+
+    function DeepEvidenceInspector(props) {
+      const ctx = props && props.ctx ? props.ctx : null
+      if (!ctx) return null
+      const item = props && props.item ? props.item : null
+      const stack = Boolean(props && props.stack)
+      const style = Object.assign({}, DS.card, {
+        marginBottom: 0, padding: '15px 16px', position: stack ? 'static' : 'sticky', top: 14, alignSelf: 'start',
+        borderColor: item ? deepWithAlpha(C.brand, 22) : C.border, order: props && props.order ? props.order : 0,
+      })
+      if (!item) {
+        return h('aside', { id: 'hm-deep-inspector', 'aria-label': '证据详情', 'aria-live': 'polite', style },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 7, fontSize: 11, color: C.sub, marginBottom: 8 } },
+            h('span', { 'aria-hidden': true, style: { width: 24, height: 24, borderRadius: 7, background: deepWithAlpha(C.brand, 10), color: C.brand, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' } }, h(DeepIcon, { name: 'doc', size: 13 })),
+            '证据详情'),
+          h('div', { style: { fontSize: 14, fontWeight: 650, margin: '2px 0 9px', lineHeight: 1.45 } }, '点击证据或结论查看原文依据'),
+          h('div', { style: DS.tiny }, '关系图中的每个节点都可点击；证据详情会显示原文引用、来源，以及它支持、反驳或被哪些建议引用。下方列表视图与图表始终展示同一份数据。'))
+      }
+      const isMemory = item.kind === 'memory'
+      const kindLabel = item.kind === 'memory' ? '长期记忆' : item.kind === 'record' ? '健康记录' : '证据'
+      const kindColor = isMemory ? C.warn : C.brand
+      const related = []
+      asArray(item.relations).forEach((rel) => related.push({ key: 'h-' + rel.conclusionId + '-' + rel.relation, relation: rel.relation, label: (rel.hid ? rel.hid + ' · ' : '') + (rel.title || '风险假设') }))
+      asArray(item.advicePaths).forEach((path) => related.push({ key: 'a-' + path.path, relation: 'advice', label: path.title || '建议引用' }))
+      const hasContradict = related.some((rel) => rel.relation === 'contradict')
+      const quotes = asArray(item.quotes).slice(0, 3)
+      const extraQuotes = Math.max(0, asArray(item.quotes).length - quotes.length)
+      const citationIds = asArray(item.citations).map((citation) => citation && citation.id ? String(citation.id) : '').filter(Boolean)
+      const missingSource = Boolean(ctx.sourcesKnown && !ctx.sourcesById.has(item.id))
+      const title = item.label || (kindLabel + (item.date ? ' ' + item.date : ''))
+      const kvs = [
+        ['来源类型', kindLabel],
+        ['日期', item.date || '未知'],
+        ['来源标签', item.label || '—'],
+        ['引用编号', citationIds.length > 0 ? citationIds.join('、') : '—'],
+      ]
+      return h('aside', { id: 'hm-deep-inspector', 'aria-label': '证据详情', 'aria-live': 'polite', style },
+        h('div', { style: { fontSize: 11, fontWeight: 650, color: C.sub, marginBottom: 7 } }, '证据详情'),
+        h('div', { style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8, marginBottom: 8, flexWrap: 'wrap' } },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 7, fontSize: 11, color: C.sub } },
+            h('span', { 'aria-hidden': true, style: { width: 24, height: 24, borderRadius: 7, background: deepWithAlpha(kindColor, 10), color: kindColor, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' } }, h(DeepIcon, { name: isMemory ? 'memory' : 'doc', size: 13 })),
+            kindLabel,
+            item.date ? h('span', null, '· ' + item.date) : null),
+          h(Chip, { tone: hasContradict ? 'warn' : 'idle' }, related.length > 0 ? '被 ' + related.length + ' 处引用' : '未被本次结论引用')),
+        missingSource ? h('div', { style: Object.assign({}, S.warnBox, { marginBottom: 8, fontSize: 11 }) }, '来源可能已变更或删除；以下为分析时保存的引用摘要。') : null,
+        h('div', { style: { fontSize: 14, fontWeight: 650, margin: '2px 0 9px', lineHeight: 1.45, wordBreak: 'break-word' } }, title),
+        quotes.length > 0
+          ? quotes.map((quote, index) => h('div', {
+            key: 'quote-' + index,
+            style: { borderLeft: '3px solid ' + deepWithAlpha(hasContradict ? C.warn : C.brand, 55), background: 'color-mix(in srgb, ' + C.brand + ' 4%, ' + C.layer2 + ')', borderRadius: '0 8px 8px 0', padding: '8px 10px', fontSize: 12, lineHeight: 1.65, margin: '8px 0', color: C.text, whiteSpace: 'pre-wrap', wordBreak: 'break-word' },
+          },
+            quotes.length > 1 ? h('div', { style: { fontSize: 10, color: C.sub, marginBottom: 2 } }, '引用片段 ' + (index + 1)) : null,
+            '“' + quote + '”'))
+          : h('div', { style: DS.tiny }, '本条证据在分析结果中只保留了来源信息，没有可展示的原文摘录。'),
+        extraQuotes > 0 ? h('div', { style: DS.tiny }, '另有 ' + extraQuotes + ' 条引用片段未展开。') : null,
+        h('div', { style: { display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr)', gap: '4px 10px', fontSize: 11.5, marginTop: 9 } },
+          kvs.map((row, index) => h(React.Fragment, { key: String(index) },
+            h('span', { style: { color: C.sub, whiteSpace: 'nowrap' } }, row[0]),
+            h('span', { style: { minWidth: 0, wordBreak: 'break-word' } }, row[1])))),
+        h('div', { style: { marginTop: 10, paddingTop: 9, borderTop: '1px solid ' + C.border } },
+          h('div', { style: { fontSize: 11, fontWeight: 650, color: C.sub, marginBottom: 4 } }, '与结论的关系'),
+          related.length === 0
+            ? h('div', { style: DS.tiny }, '这条资料没有被本次深度结论直接引用；它保留在证据时间线中作为背景参考。')
+            : h('div', { style: { display: 'flex', flexDirection: 'column', gap: 5 } },
+              related.map((rel) => h('div', { key: rel.key, style: { display: 'flex', alignItems: 'flex-start', gap: 6, flexWrap: 'wrap', fontSize: 11.5, lineHeight: 1.55 } },
+                h(Chip, { tone: deepRelationInfo(rel.relation).label === '支持' ? 'ok' : deepRelationInfo(rel.relation).label === '反证' ? 'warn' : 'brand' }, deepRelationInfo(rel.relation).label),
+                h('span', { style: { flex: '1 1 120px', minWidth: 0, wordBreak: 'break-word' } }, rel.label))))),
+        h('div', { style: { marginTop: 11, paddingTop: 9, borderTop: '1px dashed ' + C.border2, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', fontSize: 11, color: C.sub } },
+          h('span', null, '引用摘要保存于分析时'),
+          typeof props.onOpenSource === 'function'
+            ? h('button', { type: 'button', className: 'hm-deep-focusable', style: DS.linkBtn, onClick: () => props.onOpenSource(isMemory ? 'memory' : 'record') }, isMemory ? '查看相关记忆 →' : '查看原记录 →')
+            : null))
+    }
+
+    function DeepEvidenceMap(props) {
+      if (!props || !props.ctx) return null
+      return h(DeepEvidenceMapBody, props)
+    }
+
+    function DeepEvidenceMapBody(props) {
+      const ctx = props.ctx
+      const [edges, setEdges] = useState([])
+      const [dims, setDims] = useState({ width: 0, height: 0 })
+      const mapRef = useRef(null)
+      const requestedFilter = typeof props.filter === 'string' ? props.filter : 'all'
+      let activeFilter = requestedFilter
+      if (activeFilter !== 'all' && activeFilter !== 'advice') {
+        if (activeFilter.indexOf('hyp:') !== 0 || !ctx.hypotheses.some((hypothesis) => hypothesis.__key === activeFilter.slice(4))) activeFilter = 'all'
+      }
+      if (activeFilter === 'advice' && ctx.adviceNodesAll.length === 0) activeFilter = 'all'
+      let hypConclusions = []
+      let adviceNodes = []
+      if (activeFilter === 'all') {
+        hypConclusions = ctx.hypotheses.slice(0, 8)
+        adviceNodes = ctx.adviceNodesAll.slice(0, Math.max(0, 8 - hypConclusions.length))
+      } else if (activeFilter === 'advice') {
+        adviceNodes = ctx.adviceNodesAll.slice(0, 8)
+      } else {
+        hypConclusions = ctx.hypotheses.filter((hypothesis) => hypothesis.__key === activeFilter.slice(4))
+      }
+      const conclusions = []
+      hypConclusions.forEach((hypothesis) => {
+        const refs = ctx.hypEvidenceByKey[hypothesis.__key] || []
+        conclusions.push({
+          id: 'hyp:' + hypothesis.__key, kind: 'hyp', hypothesis, hid: hypothesis.__hid, title: hypothesis.label || '风险假设',
+          urgency: deepUrgencyInfo(hypothesis.urgency), confidence: hypothesis.confidence,
+          evidenceIds: refs.map((ref) => ref.eventId), edges: refs.map((ref) => ({ eventId: ref.eventId, relation: ref.relation })),
+          supportCount: asArray(hypothesis.supporting).length, contradictCount: asArray(hypothesis.contradicting).length,
+        })
+      })
+      adviceNodes.forEach((node) => {
+        conclusions.push({
+          id: node.id, kind: 'advice', node, hid: '', title: node.title, urgency: { key: 'advice', label: '建议引用', tone: 'brand', color: C.brand, rank: 2 }, confidence: '',
+          evidenceIds: node.evidenceIds.slice(), edges: node.evidenceIds.map((eventId) => ({ eventId, relation: 'advice' })), supportCount: 0, contradictCount: 0,
+        })
+      })
+      const evidenceIdSet = new Set()
+      const urgencyByEvidence = new Map()
+      conclusions.forEach((conclusion) => {
+        conclusion.evidenceIds.forEach((eventId) => {
+          evidenceIdSet.add(eventId)
+          const rank = conclusion.kind === 'hyp' ? conclusion.urgency.rank : 2.5
+          const previous = urgencyByEvidence.get(eventId)
+          if (previous === undefined || rank < previous) urgencyByEvidence.set(eventId, rank)
+        })
+      })
+      const sortedEvidence = Array.from(evidenceIdSet).map((eventId) => ctx.byId.get(eventId)).filter(Boolean).sort((left, right) => {
+        const leftRank = urgencyByEvidence.get(left.id) === undefined ? 9 : urgencyByEvidence.get(left.id)
+        const rightRank = urgencyByEvidence.get(right.id) === undefined ? 9 : urgencyByEvidence.get(right.id)
+        return leftRank - rightRank || String(right.date || '').localeCompare(String(left.date || '')) || String(left.id).localeCompare(String(right.id))
+      })
+      const evidenceItems = sortedEvidence.slice(0, 12)
+      const hiddenEvidenceCount = Math.max(0, sortedEvidence.length - evidenceItems.length)
+      const visibleEvidenceIdSet = new Set(evidenceItems.map((item) => item.id))
+      const edgeModels = []
+      conclusions.forEach((conclusion) => {
+        conclusion.edges.forEach((edge) => {
+          if (!visibleEvidenceIdSet.has(edge.eventId)) return
+          edgeModels.push({ key: edge.eventId + '|' + conclusion.id + '|' + edge.relation, from: edge.eventId, to: conclusion.id, relation: edge.relation })
+        })
+      })
+      const edgeKey = edgeModels.map((edge) => edge.key).join('|')
+      const selectedConclusion = props.selectedConclusionId ? conclusions.find((conclusion) => conclusion.id === props.selectedConclusionId) || null : null
+      const selectedConclusionVisible = Boolean(selectedConclusion)
+      const selectedEvidenceVisible = Boolean(props.selectedEvidenceId && visibleEvidenceIdSet.has(props.selectedEvidenceId))
+      const fallbackEvidenceId = evidenceItems.length > 0 ? evidenceItems[0].id : ''
+      const activeEvidenceId = selectedEvidenceVisible ? props.selectedEvidenceId : fallbackEvidenceId
+      const inspectorItem = activeEvidenceId ? ctx.byId.get(activeEvidenceId) || null : null
+      const effectiveMapMode = props.narrow === true ? 'list' : (props.mode === 'list' ? 'list' : 'graph')
+      const reduced = deepReducedMotion()
+
+      useEffect(() => {
+        if (effectiveMapMode !== 'graph') {
+          setEdges((current) => current.length > 0 ? [] : current)
+          return
+        }
+        const container = mapRef.current
+        if (!container || typeof window === 'undefined') {
+          setEdges((current) => current.length > 0 ? [] : current)
+          return
+        }
+        let frame = 0
+        let disposed = false
+        const measure = () => {
+          frame = 0
+          if (disposed) return
+          let rect
+          try { rect = container.getBoundingClientRect() } catch { return }
+          if (!rect || rect.width <= 0 || rect.height <= 0) return
+          const next = []
+          edgeModels.forEach((edge) => {
+            let fromNode = null
+            let toNode = null
+            try {
+              fromNode = container.querySelector('[data-deep-ev="' + deepAttrEscape(edge.from) + '"]')
+              toNode = container.querySelector('[data-deep-con="' + deepAttrEscape(edge.to) + '"]')
+            } catch {}
+            if (!fromNode || !toNode) return
+            let fromRect
+            let toRect
+            try {
+              fromRect = fromNode.getBoundingClientRect()
+              toRect = toNode.getBoundingClientRect()
+            } catch { return }
+            if (!fromRect || !toRect) return
+            const x1 = fromRect.right - rect.left
+            const y1 = fromRect.top - rect.top + fromRect.height / 2
+            const x2 = toRect.left - rect.left
+            const y2 = toRect.top - rect.top + toRect.height / 2
+            if (![x1, y1, x2, y2].every((value) => Number.isFinite(value))) return
+            const bend = Math.max(24, Math.abs(x2 - x1) * 0.46)
+            next.push({
+              key: edge.key, relation: edge.relation,
+              d: 'M ' + x1.toFixed(1) + ' ' + y1.toFixed(1) + ' C ' + (x1 + bend).toFixed(1) + ' ' + y1.toFixed(1) + ', ' + (x2 - bend).toFixed(1) + ' ' + y2.toFixed(1) + ', ' + x2.toFixed(1) + ' ' + y2.toFixed(1),
+            })
+          })
+          setDims({ width: Math.round(rect.width), height: Math.round(rect.height) })
+          setEdges(next)
+        }
+        const schedule = () => {
+          if (frame || disposed) return
+          frame = typeof window.requestAnimationFrame === 'function' ? window.requestAnimationFrame(measure) : window.setTimeout(measure, 20)
+        }
+        // Measure once right after commit so the graph is visible even when
+        // requestAnimationFrame is throttled (background tab / headless).
+        measure()
+        schedule()
+        let observer = null
+        if (typeof ResizeObserver === 'function') {
+          observer = new ResizeObserver(schedule)
+          observer.observe(container)
+        }
+        if (typeof window.addEventListener === 'function') window.addEventListener('resize', schedule)
+        return () => {
+          disposed = true
+          if (frame) {
+            if (typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(frame)
+            if (typeof window.clearTimeout === 'function') window.clearTimeout(frame)
+          }
+          if (observer && typeof observer.disconnect === 'function') observer.disconnect()
+          if (typeof window.removeEventListener === 'function') window.removeEventListener('resize', schedule)
+        }
+      }, [effectiveMapMode, props.viewId, edgeKey])
+
+      const applyFilter = (next) => {
+        if (typeof props.onSelectEvidence === 'function') props.onSelectEvidence(null)
+        if (typeof props.onSelectConclusion === 'function') props.onSelectConclusion(null, null)
+        if (typeof props.onFilterChange === 'function') props.onFilterChange(next)
+      }
+      const pickEvidence = (eventId) => { if (typeof props.onSelectEvidence === 'function') props.onSelectEvidence(eventId, { scroll: props.narrow === true }) }
+      const pickConclusion = (conclusion) => {
+        const first = conclusion.evidenceIds.find((eventId) => visibleEvidenceIdSet.has(eventId)) || conclusion.evidenceIds[0] || null
+        if (typeof props.onSelectConclusion === 'function') props.onSelectConclusion(conclusion.id, first)
+      }
+      const dimEvidence = (item) => Boolean(selectedConclusionVisible && selectedConclusion && selectedConclusion.evidenceIds.indexOf(item.id) < 0)
+      const dimConclusion = (conclusion) => {
+        if (selectedConclusionVisible) return conclusion.id !== props.selectedConclusionId
+        if (selectedEvidenceVisible) return !conclusion.edges.some((edge) => edge.eventId === props.selectedEvidenceId)
+        return false
+      }
+      const edgeIsDim = (edge) => {
+        if (selectedConclusionVisible) return edge.to !== props.selectedConclusionId
+        if (selectedEvidenceVisible) return edge.from !== props.selectedEvidenceId
+        return false
+      }
+      const nodeOpacity = (dimmed) => dimmed ? 0.28 : 1
+      const filterChips = [{ key: 'all', label: '全部' }]
+      ctx.hypotheses.forEach((hypothesis) => filterChips.push({ key: 'hyp:' + hypothesis.__key, label: hypothesis.__hid + ' ' + deepShortText(hypothesis.label || '方向', 10), title: hypothesis.__hid + ' · ' + (hypothesis.label || '') }))
+      if (ctx.adviceNodesAll.length > 0) filterChips.push({ key: 'advice', label: '建议引用' })
+
+      const listGroups = []
+      if (activeFilter !== 'advice') {
+        ;(activeFilter === 'all' ? ctx.hypotheses : hypConclusions).forEach((hypothesis) => {
+          const refs = ctx.hypEvidenceByKey[hypothesis.__key] || []
+          listGroups.push({
+            key: 'hyp:' + hypothesis.__key, kind: 'hyp', title: hypothesis.__hid + ' · ' + (hypothesis.label || '风险假设'), urgency: deepUrgencyInfo(hypothesis.urgency),
+            sub: '支持 ' + asArray(hypothesis.supporting).length + ' 条 · 反证 ' + asArray(hypothesis.contradicting).length + ' 条 · 缺失信息 ' + asArray(hypothesis.missingInfo).length + ' 项',
+            rows: refs.map((ref) => {
+              const item = ctx.byId.get(ref.eventId)
+              return { key: ref.relation + '|' + ref.eventId, eventId: ref.eventId, relation: ref.relation, quote: ref.quote || (item && item.quotes && item.quotes[0]) || '' }
+            }),
+          })
+        })
+      }
+      if (activeFilter === 'all' || activeFilter === 'advice') {
+        ctx.adviceNodesAll.forEach((node) => {
+          listGroups.push({
+            key: node.id, kind: 'advice', title: node.title, urgency: { label: '建议引用', tone: 'brand', color: C.brand, rank: 2 },
+            sub: '建议引用 · ' + node.evidenceIds.length + ' 条证据',
+            rows: node.evidenceIds.map((eventId, index) => {
+              const item = ctx.byId.get(eventId)
+              return { key: node.id + '|' + eventId + '|' + index, eventId, relation: 'advice', quote: (item && item.quotes && item.quotes[0]) || '' }
+            }),
+          })
+        })
+      }
+
+      const totalCitedCount = Array.from(ctx.byId.values()).filter((item) => item.cited).length
+      const cardSub = totalCitedCount + ' 条引用来源 · ' + ctx.hypotheses.length + ' 个方向' + (ctx.adviceNodesAll.length > 0 ? ' + ' + ctx.adviceNodesAll.length + ' 条建议引用' : '')
+      const edgeDescription = edgeModels.length === 0
+        ? '关系图当前没有连线。'
+        : '关系图连线：' + edgeModels.map((edge) => {
+          const item = ctx.byId.get(edge.from)
+          const conclusion = conclusions.find((entry) => entry.id === edge.to)
+          return (item ? deepShortDate(item.date) + ' ' + (item.label || edge.from) : edge.from) + ' ' + deepRelationInfo(edge.relation).label + ' ' + (conclusion ? (conclusion.kind === 'hyp' ? conclusion.hid + ' ' + conclusion.title : conclusion.title) : edge.to)
+        }).join('；')
+      const relationLegend = ['support', 'contradict', 'advice'].map((relation) => {
+        const meta = deepRelationInfo(relation)
+        return h('span', { key: relation, style: { display: 'inline-flex', alignItems: 'center', gap: 5 } },
+          h('span', { 'aria-hidden': true, style: { width: 20, height: 0, borderTop: '2px ' + (relation === 'contradict' ? 'dashed' : 'solid') + ' ' + meta.color, display: 'inline-block' } }), meta.label)
+      })
+
+      return h('div', { id: 'hm-deep-evidence-section', style: { display: 'grid', gridTemplateColumns: props.stack ? 'minmax(0, 1fr)' : 'minmax(0, 1.48fr) minmax(270px, 0.92fr)', gap: 14, alignItems: 'start', marginBottom: 14 } },
+        h('div', { style: Object.assign({}, DS.card, { marginBottom: 0, minWidth: 0, order: props.narrow === true ? 2 : 0 }) },
+          h('div', { style: DS.headRow },
+            h('div', { style: DS.cardTitle },
+              h(DeepIcon, { name: 'nodes', size: 15, style: { color: C.brand } }),
+              '证据如何支撑结论',
+              h('span', { style: DS.cardSub }, cardSub)),
+            props.narrow
+              ? h('span', { style: DS.tiny }, '窄屏使用列表视图')
+              : h('div', { role: 'group', 'aria-label': '视图切换', style: { display: 'inline-flex', border: '1px solid ' + C.border, borderRadius: 8, overflow: 'hidden', background: C.layer2, padding: 2, gap: 2 } },
+                [{ key: 'graph', label: '关系图' }, { key: 'list', label: '列表' }].map((option) => h('button', {
+                  key: option.key, type: 'button', className: 'hm-deep-focusable', 'aria-pressed': effectiveMapMode === option.key ? 'true' : 'false',
+                  onClick: () => { if (typeof props.onModeChange === 'function') props.onModeChange(option.key) },
+                  style: { border: 'none', borderRadius: 6, padding: '2px 8px', fontSize: 11, cursor: 'pointer', fontFamily: 'inherit', background: effectiveMapMode === option.key ? C.layer : 'transparent', color: effectiveMapMode === option.key ? C.text : C.sub, fontWeight: effectiveMapMode === option.key ? 600 : 400, boxShadow: effectiveMapMode === option.key ? '0 1px 2px rgba(0,0,0,0.08)' : 'none' },
+                }, option.label)))),
+          h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 8 } },
+            h('div', { role: 'group', 'aria-label': '按结论筛选', style: { display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' } },
+              filterChips.map((chip) => h('button', {
+                key: chip.key, type: 'button', className: 'hm-deep-focusable', 'aria-pressed': activeFilter === chip.key ? 'true' : 'false', title: chip.title || chip.label,
+                onClick: () => applyFilter(chip.key),
+                style: {
+                  border: '1px solid ' + (activeFilter === chip.key ? deepWithAlpha(C.brand, 34) : C.border), background: activeFilter === chip.key ? deepWithAlpha(C.brand, 11) : C.layer,
+                  color: activeFilter === chip.key ? C.brand : C.sub, borderRadius: 999, padding: '2px 9px', fontSize: 11, cursor: 'pointer', fontFamily: 'inherit',
+                  fontWeight: activeFilter === chip.key ? 600 : 400, maxWidth: 170, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                },
+              }, chip.label))),
+            h('span', { style: DS.tiny }, '点击节点查看原文依据')),
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', fontSize: 10.5, color: C.sub, marginBottom: 8 } },
+            ...relationLegend,
+            h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 4 } }, '点/形状区分健康记录与长期记忆')),
+          effectiveMapMode === 'graph'
+            ? h(React.Fragment, null,
+              h('div', { ref: mapRef, role: 'group', 'aria-label': '证据到结论的关系图，可用下方列表视图和下方假设、建议区块获取等价文字信息', style: { position: 'relative', minHeight: 280 } },
+                h('div', { style: DEEP_SR_ONLY }, edgeDescription),
+                dims.width > 0 && dims.height > 0 && edges.length > 0 ? h('svg', {
+                  'aria-hidden': true,
+                  style: { position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', overflow: 'visible', zIndex: 0 },
+                  viewBox: '0 0 ' + dims.width + ' ' + dims.height, preserveAspectRatio: 'none',
+                },
+                  h('defs', null,
+                    [['ok', C.ok], ['warn', C.warn], ['brand', C.brand]].map(([name, color]) => h('marker', { key: name, id: 'hm-deep-arrow-' + name, viewBox: '0 0 10 10', refX: 8.5, refY: 5, markerWidth: 6, markerHeight: 6, orient: 'auto-start-reverse' },
+                      h('path', { d: 'M1 1.5L8.5 5 1 8.5', fill: 'none', stroke: color, strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round' })))),
+                  edges.map((edge) => {
+                    const meta = deepRelationInfo(edge.relation)
+                    const marker = edge.relation === 'support' ? 'ok' : edge.relation === 'contradict' ? 'warn' : 'brand'
+                    const dimmed = edgeIsDim(edge)
+                    return h('path', {
+                      key: edge.key, d: edge.d, fill: 'none', stroke: meta.color, strokeWidth: edge.relation === 'advice' ? 1.5 : 1.8,
+                      strokeDasharray: meta.dash || undefined, strokeLinecap: 'round', markerEnd: 'url(#hm-deep-arrow-' + marker + ')',
+                      opacity: dimmed ? 0.15 : 0.95, style: { transition: reduced ? 'none' : 'opacity 0.18s ease' },
+                    })
+                  })) : null,
+                h('div', { style: { position: 'relative', zIndex: 1, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', columnGap: props.stack ? 84 : 56, alignItems: 'start' } },
+                  h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 } },
+                    h('div', { style: { fontSize: 10.5, color: C.sub, padding: '0 2px 1px', display: 'flex', justifyContent: 'space-between', gap: 6 } }, h('span', null, '证据来源'), h('span', null, '按关联度')),
+                    evidenceItems.length === 0 ? h('div', { style: DS.tiny }, '当前筛选下没有可展示的证据节点。') : evidenceItems.map((item) => {
+                      const isMemory = item.kind === 'memory'
+                      const kindLabel = isMemory ? '长期记忆' : '健康记录'
+                      const kindColor = isMemory ? C.warn : C.brand
+                      const selected = activeEvidenceId === item.id
+                      const hasContradict = asArray(item.relations).some((rel) => rel.relation === 'contradict')
+                      const hasSupport = asArray(item.relations).some((rel) => rel.relation === 'support')
+                      const flag = hasContradict ? { label: '含反证', tone: 'warn' } : !hasSupport && asArray(item.advicePaths).length > 0 ? { label: '建议依据', tone: 'idle' } : null
+                      const mainText = (item.date ? deepShortDate(item.date) + ' · ' : '') + deepShortText(item.label || kindLabel, 22)
+                      const subText = item.quotes && item.quotes.length > 0 ? deepShortText(item.quotes[0], 36) : kindLabel
+                      const relationSummary = []
+                      if (hasSupport) relationSummary.push('支持 ' + asArray(item.relations).filter((rel) => rel.relation === 'support').length)
+                      if (hasContradict) relationSummary.push('反证 ' + asArray(item.relations).filter((rel) => rel.relation === 'contradict').length)
+                      if (asArray(item.advicePaths).length > 0) relationSummary.push('建议引用 ' + asArray(item.advicePaths).length)
+                      return h('button', {
+                        key: item.id, type: 'button', className: 'hm-deep-node', 'data-deep-ev': item.id, 'aria-pressed': selected ? 'true' : 'false',
+                        'aria-label': '证据：' + (item.date || '日期未知') + ' ' + kindLabel + '，' + (item.label || '未命名') + (subText ? '；原文“' + subText + '”' : '') + (relationSummary.length > 0 ? '；' + relationSummary.join('，') : ''),
+                        title: mainText + (subText ? ' · ' + subText : ''),
+                        onClick: () => pickEvidence(item.id),
+                        style: {
+                          position: 'relative', display: 'flex', alignItems: 'center', gap: 8, width: '100%', textAlign: 'left', boxSizing: 'border-box',
+                          border: '1px solid ' + (selected ? C.brand : C.border), background: C.layer, borderRadius: 10, padding: '8px 10px', cursor: 'pointer',
+                          color: C.text, fontFamily: 'inherit', opacity: nodeOpacity(dimEvidence(item)),
+                          boxShadow: selected ? '0 0 0 2px ' + deepWithAlpha(C.brand, 17) : 'none',
+                          transition: reduced ? 'none' : 'opacity 0.18s ease, border-color 0.15s ease, box-shadow 0.15s ease', minWidth: 0,
+                        },
+                      },
+                        h('span', { 'aria-hidden': true, style: { width: 25, height: 25, borderRadius: 8, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, background: deepWithAlpha(kindColor, 10), color: kindColor } }, h(DeepIcon, { name: isMemory ? 'memory' : 'doc', size: 13 })),
+                        h('span', { style: { minWidth: 0, flex: 1 } },
+                          h('span', { style: { display: 'block', fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, mainText),
+                          h('span', { style: { display: 'block', fontSize: 10.5, color: C.sub, marginTop: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, subText)),
+                        flag ? h('span', { style: { flexShrink: 0, fontSize: 10, padding: '1px 6px', borderRadius: 999, background: flag.tone === 'warn' ? deepWithAlpha(C.warn, 13) : C.layer2, color: flag.tone === 'warn' ? C.warn : C.sub, fontWeight: flag.tone === 'warn' ? 600 : 400 } }, flag.label) : null)
+                    }),
+                    hiddenEvidenceCount > 0 ? h('div', { style: DS.tiny }, '另有 ' + hiddenEvidenceCount + ' 条引用证据未在图中显示，可在下方假设、建议或列表视图中查看。') : null),
+                  h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 } },
+                    h('div', { style: { fontSize: 10.5, color: C.sub, padding: '0 2px 1px', display: 'flex', justifyContent: 'space-between', gap: 6 } }, h('span', null, '复核结论'), h('span', null, '按紧急度')),
+                    conclusions.length === 0 ? h('div', { style: DS.tiny }, '当前筛选下没有结论节点。') : conclusions.map((conclusion) => {
+                      const isAdvice = conclusion.kind === 'advice'
+                      const selected = props.selectedConclusionId === conclusion.id
+                      const railColor = isAdvice ? C.brand : conclusion.urgency.color
+                      const mainText = isAdvice ? conclusion.title : conclusion.hid + ' · ' + conclusion.title
+                      const aria = isAdvice
+                        ? '建议引用：' + conclusion.title + '，' + conclusion.evidenceIds.length + ' 条证据'
+                        : '假设 ' + conclusion.hid + '：' + conclusion.title + '，紧急度 ' + conclusion.urgency.label + '，置信度 ' + confidenceLabel(conclusion.confidence) + '，支持 ' + conclusion.supportCount + ' 条，反证 ' + conclusion.contradictCount + ' 条'
+                      return h('button', {
+                        key: conclusion.id, type: 'button', className: 'hm-deep-node', 'data-deep-con': conclusion.id, 'aria-pressed': selected ? 'true' : 'false', 'aria-label': aria, title: aria,
+                        onClick: () => pickConclusion(conclusion),
+                        style: {
+                          position: 'relative', display: 'flex', alignItems: 'flex-start', gap: 8, width: '100%', textAlign: 'left', boxSizing: 'border-box',
+                          border: (isAdvice && !selected ? '1px dashed ' : '1px solid ') + (selected ? C.brand : C.border), background: C.layer, borderRadius: 10, padding: '8px 10px 8px 9px', cursor: 'pointer',
+                          color: C.text, fontFamily: 'inherit', opacity: nodeOpacity(dimConclusion(conclusion)),
+                          boxShadow: selected ? '0 0 0 2px ' + deepWithAlpha(C.brand, 17) : 'none',
+                          transition: reduced ? 'none' : 'opacity 0.18s ease, border-color 0.15s ease, box-shadow 0.15s ease', minWidth: 0,
+                        },
+                      },
+                        h('span', { 'aria-hidden': true, style: { width: 3, alignSelf: 'stretch', borderRadius: 3, background: railColor, flexShrink: 0, margin: '1px 0' } }),
+                        h('span', { style: { minWidth: 0, flex: 1 } },
+                          h('span', { style: { display: 'block', fontSize: 12, fontWeight: 600, lineHeight: 1.4, wordBreak: 'break-word' } }, mainText),
+                          h('span', { style: { display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center', marginTop: 3 } },
+                            isAdvice
+                              ? h(React.Fragment, null,
+                                h(Chip, { tone: 'brand' }, '建议引用'),
+                                h(Chip, { tone: 'idle' }, '证据 ' + conclusion.evidenceIds.length + ' 条'))
+                              : h(React.Fragment, null,
+                                h(Chip, { tone: conclusion.urgency.tone }, conclusion.urgency.label),
+                                h(Chip, { tone: 'idle' }, '置信度 ' + confidenceLabel(conclusion.confidence)),
+                                h(Chip, { tone: 'idle' }, '支持 ' + conclusion.supportCount + ' · 反证 ' + conclusion.contradictCount)))))
+                    })))))
+            : h('div', { role: 'group', 'aria-label': '证据与结论列表视图', style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+              listGroups.length === 0 ? h('div', { style: DS.tiny }, '当前筛选下没有可展示的关系。') : listGroups.map((group) => h('div', { key: group.key, style: { border: '1px solid ' + C.border, borderRadius: 11, padding: '11px 12px', background: 'color-mix(in srgb, ' + C.layer2 + ' 35%, ' + C.layer + ')' } },
+                h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+                  group.kind === 'hyp'
+                    ? h(React.Fragment, null,
+                      h(Chip, { tone: group.urgency.tone }, group.urgency.label),
+                      h('strong', { style: { fontSize: 12.5, fontWeight: 650 } }, group.title),
+                      h(Chip, { tone: 'idle' }, '置信度 ' + confidenceLabel(group.confidence)))
+                    : h(React.Fragment, null,
+                      h(Chip, { tone: 'brand' }, '建议引用'),
+                      h('strong', { style: { fontSize: 12.5, fontWeight: 650 } }, group.title))),
+                h('div', { style: { color: C.sub, fontSize: 11, margin: '3px 0 6px' } }, group.sub),
+                group.rows.length === 0
+                  ? h('div', { style: DS.tiny }, '未列出引用证据。')
+                  : group.rows.map((row) => {
+                    const item = ctx.byId.get(row.eventId) || null
+                    const meta = deepRelationInfo(row.relation)
+                    const kindLabel = item && item.kind === 'memory' ? '长期记忆' : '健康记录'
+                    const rowSelected = activeEvidenceId === row.eventId && Boolean(props.selectedEvidenceId)
+                    return h('div', { key: row.key, style: { display: 'flex', alignItems: 'flex-start', gap: 8, padding: '6px 0', borderTop: '1px dashed ' + C.border, fontSize: 12, minWidth: 0 } },
+                      h('span', { style: { flexShrink: 0, fontSize: 10, fontWeight: 650, padding: '1px 6px', borderRadius: 5, marginTop: 1, color: meta.color, background: deepWithAlpha(meta.color, 11) } }, meta.label),
+                      h('div', { style: { minWidth: 0, flex: 1 } },
+                        h('button', {
+                          type: 'button', className: 'hm-deep-focusable', onClick: () => pickEvidence(row.eventId),
+                          style: { border: 'none', background: 'transparent', padding: 0, textAlign: 'left', color: rowSelected ? C.text : C.brand, cursor: 'pointer', fontFamily: 'inherit', fontSize: 11.5, lineHeight: 1.55, textDecoration: 'underline', textUnderlineOffset: 2, wordBreak: 'break-word' },
+                        }, [item ? deepShortDate(item.date) : '', kindLabel, item ? deepShortText(item.label || '未命名证据', 30) : row.eventId].filter(Boolean).join(' · ')),
+                        row.quote ? h('div', { style: { color: C.sub, fontSize: 11, marginTop: 2, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, '“' + row.quote + '”') : null)
+                    )
+                  }))))),
+        h(DeepEvidenceInspector, { ctx, item: inspectorItem, stack: props.stack, order: props.narrow === true ? 1 : 0, onOpenSource: props.onOpenSource }))
+    }
+
+    // ------------------------------------------- hypotheses, advice & trace
+    function DeepCitationRefs(props) {
+      const ctx = props && props.ctx ? props.ctx : null
+      const ids = asArray(props && props.ids).filter(Boolean)
+      if (!ctx || ids.length === 0) return null
+      return h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 3, flexWrap: 'wrap', marginLeft: 2, verticalAlign: 'baseline' } },
+        ids.map((id, index) => {
+          const item = ctx.byId.get(id)
+          if (!item) return null
+          const number = ctx.evidenceIndexById.get(id) || index + 1
+          const tip = [item.date, item.label, item.quotes && item.quotes[0] ? '“' + item.quotes[0] + '”' : ''].filter(Boolean).join(' · ')
+          return h('button', {
+            key: id + '-' + index, type: 'button', className: 'hm-deep-focusable', title: tip || '查看引用证据',
+            'aria-label': '查看引用证据 ' + number + '：' + (item.label || item.date || ''),
+            onClick: () => { if (typeof props.onSelectEvidence === 'function') props.onSelectEvidence(id) },
+            style: { border: 'none', background: deepWithAlpha(C.brand, 9), color: C.brand, fontSize: 10, lineHeight: 1.35, padding: '1px 4px', borderRadius: 4, cursor: 'pointer', fontWeight: 600, fontFamily: 'inherit', marginLeft: 2 },
+          }, '[' + number + ']')
+        }))
+    }
+
+    function DeepHypothesisCard(props) {
+      const hypothesis = props && props.hypothesis && typeof props.hypothesis === 'object' ? props.hypothesis : {}
+      const urgency = deepUrgencyInfo(hypothesis.urgency)
+      const [expanded, setExpanded] = useState(Boolean(props && props.defaultExpanded === true))
+      const ctx = props && props.ctx ? props.ctx : null
+      const supporting = asArray(hypothesis.supporting).filter((ref) => ref && typeof ref === 'object')
+      const contradicting = asArray(hypothesis.contradicting).filter((ref) => ref && typeof ref === 'object')
+      const missingInfo = asArray(hypothesis.missingInfo).map(itemText).filter(Boolean)
+      const nextSteps = asArray(hypothesis.nextSteps).filter((step) => step !== null && step !== undefined && (typeof step !== 'object' || Object.keys(step).length > 0))
+      const cannotMiss = asArray(hypothesis.cannotMiss).map(itemText).filter(Boolean)
+      const whenToSeekCare = asArray(hypothesis.whenToSeekCare).map(itemText).filter(Boolean)
+      const hid = hypothesis.__hid || (props && props.hid) || 'H'
+      const viewKey = String(props && props.viewId || 'view').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24)
+      const detailId = 'hm-deep-hyp-' + viewKey + '-' + String(hid).replace(/[^a-zA-Z0-9_-]/g, '')
+      const careColor = hypothesis.urgency === 'emergency' ? C.err : C.warn
+      const reduced = deepReducedMotion()
+      const bulletList = (items) => h('ul', { style: { margin: 0, paddingLeft: 18, fontSize: 12 } },
+        items.map((item, index) => h('li', { key: String(index), style: { marginBottom: 2, wordBreak: 'break-word' } }, item)))
+      const sectionTitle = (text, color) => h('div', { style: { fontSize: 11, fontWeight: 650, color: color || C.sub, marginBottom: 3 } }, text)
+      const evidenceRow = (ref, relation, index) => {
+        const eventId = String(ref.eventId || ref.id || '')
+        const item = ctx && eventId ? ctx.byId.get(eventId) : null
+        const date = ref.date ? String(ref.date) : (item && item.date) || ''
+        const label = ref.label ? String(ref.label) : (item && item.label) || ''
+        const kind = ref.kind || (item && item.kind) || ''
+        const quote = ref.quote ? String(ref.quote) : (item && item.quotes && item.quotes[0]) || ''
+        const relationColor = relation === 'contradict' ? C.warn : C.ok
+        const relationLabel = relation === 'contradict' ? '反证' : '支持'
+        const body = h(React.Fragment, null,
+          h('span', { 'aria-hidden': true, style: { color: relationColor, flexShrink: 0, marginTop: 2 } }, h(DeepIcon, { name: 'quote', size: 12 })),
+          h('span', { style: { minWidth: 0, flex: 1 } },
+            h('span', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', color: C.sub, fontSize: 11, marginBottom: 1, lineHeight: 1.5 } },
+              h('span', { style: { color: relationColor, fontWeight: 600 } }, relationLabel),
+              date ? h('span', null, date) : null,
+              kind ? h('span', null, evidenceKindLabel(kind)) : null,
+              label ? h('span', { style: { color: C.text } }, label) : null),
+            quote ? h('span', { style: { display: 'block', fontSize: 12, lineHeight: 1.6, color: C.text, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, '“' + quote + '”') : null))
+        const rowStyle = { display: 'flex', alignItems: 'flex-start', gap: 7, width: '100%', textAlign: 'left', boxSizing: 'border-box', border: '1px solid ' + C.border, background: C.layer2, borderRadius: 7, padding: '5px 7px', marginBottom: 4, color: C.text, fontFamily: 'inherit', fontSize: 12 }
+        if (eventId && typeof props.onSelectEvidence === 'function') {
+          return h('button', {
+            key: relation + '-' + (eventId || index) + '-' + index, type: 'button', className: 'hm-deep-focusable', title: '在证据详情中查看这条引用',
+            onClick: () => props.onSelectEvidence(eventId), style: Object.assign({ cursor: 'pointer' }, rowStyle),
+          }, body)
+        }
+        return h('div', { key: relation + '-' + (eventId || index) + '-' + index, style: Object.assign({ cursor: 'default' }, rowStyle) }, body)
+      }
+      const stepRows = nextSteps.map((step, index) => {
+        if (typeof step === 'string') return h('div', { key: String(index), style: { fontSize: 12, marginBottom: 3 } }, '· ' + step)
+        const timeframe = itemText(step.timeframe)
+        return h('div', { key: String(index), style: { display: 'flex', alignItems: 'flex-start', gap: 6, flexWrap: 'wrap', fontSize: 12, marginBottom: 4 } },
+          h(Chip, { tone: 'brand' }, nextStepTypeLabel(step.type)),
+          h('span', { style: { flex: '1 1 160px', minWidth: 0, wordBreak: 'break-word' } }, itemText(step) || '（未填写具体建议）'),
+          timeframe ? h('span', { style: { color: C.sub, fontSize: 11, whiteSpace: 'nowrap' } }, '时间：' + timeframe) : null)
+      })
+      return h('article', {
+        'aria-label': hid + ' ' + (hypothesis.label || '风险假设'),
+        style: {
+          border: '1px solid ' + C.border, borderLeft: '3px solid ' + urgency.color, borderRadius: 11, padding: '12px 13px', marginBottom: 9,
+          background: hypothesis.urgency === 'emergency' ? 'color-mix(in srgb, ' + C.err + ' 5%, ' + C.layer + ')' : hypothesis.urgency === 'urgent' ? 'color-mix(in srgb, ' + C.warn + ' 4%, ' + C.layer + ')' : C.layer,
+        },
+      },
+        h('div', { style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' } },
+          h('h3', { style: { margin: 0, fontSize: 13.5, fontWeight: 650, lineHeight: 1.45, flex: '1 1 220px', minWidth: 0, wordBreak: 'break-word' } },
+            h('span', { style: { color: C.sub, fontWeight: 600, marginRight: 6, fontSize: 11.5 } }, hid + ' · '),
+            hypothesis.label || '可能的方向'),
+          h('div', { style: DS.wrap },
+            h(Chip, { tone: urgency.tone }, urgency.label),
+            h(Chip, { tone: 'idle' }, '置信度：' + confidenceLabel(hypothesis.confidence)))),
+        hypothesis.summary ? h('div', { style: { margin: '6px 0 7px', fontSize: 12.5, lineHeight: 1.68, whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: 'color-mix(in srgb, ' + C.text + ' 90%, ' + C.sub + ')' } }, hypothesis.summary) : null,
+        h('div', { style: DS.wrap },
+          h(Chip, { tone: 'ok' }, '支持 ' + supporting.length),
+          h(Chip, { tone: 'warn' }, '反证 ' + contradicting.length),
+          h(Chip, { tone: 'idle' }, '缺失信息 ' + missingInfo.length),
+          nextSteps.length > 0 ? h(Chip, { tone: 'idle' }, '下一步 ' + nextSteps.length + ' 项') : null),
+        h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 8, flexWrap: 'wrap' } },
+          h('span', { style: DS.tiny }, '只读结果 · 不在此提交反馈'),
+          h(Button, {
+            small: true, onClick: () => setExpanded((current) => !current), 'aria-expanded': expanded ? 'true' : 'false', 'aria-controls': detailId,
+            style: expanded ? { background: deepWithAlpha(C.brand, 8), borderColor: deepWithAlpha(C.brand, 30), color: C.brand } : {},
+          }, expanded ? '收起依据与下一步' : '展开依据与下一步', h(DeepIcon, { name: expanded ? 'chevronDown' : 'chevronRight', size: 12 }))),
+        h('div', {
+          id: detailId,
+          style: { marginTop: expanded ? 10 : 0, paddingTop: expanded ? 9 : 0, borderTop: expanded ? '1px dashed ' + C.border2 : 'none' },
+        },
+          expanded ? h('div', null,
+            h('div', { style: { marginBottom: 8 } },
+              sectionTitle('支持证据'),
+              supporting.length > 0 ? supporting.map((ref, index) => evidenceRow(ref, 'support', index)) : h('div', { style: DS.tiny }, '未列出支持证据。')),
+            h('div', { style: { marginBottom: missingInfo.length > 0 || nextSteps.length > 0 ? 8 : 0 } },
+              sectionTitle('反证 / 不一致的线索'),
+              contradicting.length > 0 ? contradicting.map((ref, index) => evidenceRow(ref, 'contradict', index)) : h('div', { style: DS.tiny }, '结果中未列出相反证据。')),
+            missingInfo.length > 0 ? h('div', { style: { marginBottom: 8 } }, sectionTitle('还缺少的信息'), bulletList(missingInfo)) : null,
+            nextSteps.length > 0 ? h('div', { style: { marginBottom: 8 } }, sectionTitle('建议下一步'), h('div', null, stepRows)) : null,
+            cannotMiss.length > 0 ? h('div', { style: { marginBottom: 8, border: '1px solid ' + deepWithAlpha(C.warn, 30), background: deepWithAlpha(C.warn, 6), borderRadius: 8, padding: '7px 9px' } },
+              h('div', { style: { fontSize: 11, fontWeight: 650, color: C.warn, marginBottom: 2 } }, '需要医生留意排除的情况（不能漏掉）'),
+              bulletList(cannotMiss)) : null,
+            whenToSeekCare.length > 0 ? h('div', { style: { border: '1px solid ' + careColor, background: deepWithAlpha(careColor, 7), borderRadius: 8, padding: '7px 9px' } },
+              h('div', { style: { fontSize: 11, fontWeight: 650, color: C.text, marginBottom: 2 } }, '何时需要就医'),
+              bulletList(whenToSeekCare)) : null) : null))
+    }
+
+    function DeepHypothesesSection(props) {
+      const ctx = props && props.ctx ? props.ctx : null
+      if (!ctx) return null
+      const all = ctx.hypotheses
+      const activeGroup = props.groupFilter && DEEP_URGENCY.some((group) => group.key === props.groupFilter) ? props.groupFilter : ''
+      const filtered = activeGroup ? all.filter((hypothesis) => deepUrgencyInfo(hypothesis.urgency).key === activeGroup) : all
+      const groupInfo = activeGroup ? deepUrgencyInfo(activeGroup) : null
+      return h('div', { id: 'hm-deep-hypotheses', style: DS.card },
+        h('div', { style: DS.headRow },
+          h('div', { style: DS.cardTitle },
+            h(DeepIcon, { name: 'alert', size: 15, style: { color: C.brand } }),
+            '可能的问题（风险假设）',
+            h('span', { style: DS.cardSub }, all.length + ' 条 · 按紧急度排序 · 只读，不修改快速假设')),
+          activeGroup ? h('div', { style: DS.wrap },
+            h(Chip, { tone: groupInfo.tone }, '仅看：' + groupInfo.label + '（' + filtered.length + '）'),
+            h(Button, { small: true, onClick: props.onClearGroup }, '清除筛选')) : null),
+        all.length === 0
+          ? h('div', { style: { fontSize: 13, marginBottom: 6 } }, '本次深度结果没有列出风险假设方向。')
+          : filtered.length === 0
+            ? h('div', { style: DS.tiny }, '当前筛选下没有对应紧急度的风险假设。')
+            : filtered.map((hypothesis, index) => h(DeepHypothesisCard, {
+              key: String(props.viewId || 'view') + ':' + hypothesis.__key,
+              hypothesis, hid: hypothesis.__hid, viewId: props.viewId, ctx,
+              defaultExpanded: index === 0,
+              onSelectEvidence: props.onSelectEvidence,
+            })),
+        h('div', { style: { color: C.sub, fontSize: 11, marginTop: 8, lineHeight: 1.65 } },
+          '以上「可能的问题」是风险假设，不是诊断，也不代表一定存在某种疾病；请以医生面诊和检查结果为准。深度结果不会改动快速通道里的假设状态或反馈。'))
+    }
+
+    function DeepAdviceSections(props) {
+      const ctx = props && props.ctx ? props.ctx : null
+      if (!ctx) return null
+      const result = ctx.result || {}
+      const advice = result.advice && typeof result.advice === 'object' ? result.advice : {}
+      const systems = asArray(advice.systems).filter((entry) => entry && typeof entry === 'object')
+      const risks = asArray(advice.risks).filter((entry) => entry && typeof entry === 'object')
+      const diet = asArray(advice.diet).filter((entry) => entry !== null && entry !== undefined)
+      const fitness = asArray(advice.fitness).filter((entry) => entry !== null && entry !== undefined)
+      const monitoring = asArray(advice.monitoring).filter((entry) => entry !== null && entry !== undefined)
+      const trend = asArray(advice.trend).map(itemText).filter(Boolean)
+      const twoUp = Boolean(props && props.twoUp)
+      const onPick = props && props.onSelectEvidence
+      const block = (key, title, icon, body, full) => h('div', { key, style: { minWidth: 0, gridColumn: full || !twoUp ? '1 / -1' : 'auto' } },
+        h('div', { style: { fontSize: 12, fontWeight: 650, color: C.sub, margin: '0 0 6px', display: 'flex', alignItems: 'center', gap: 6 } },
+          h(DeepIcon, { name: icon, size: 13, style: { color: C.brand } }), title),
+        body)
+      const summary = typeof advice.summary === 'string' ? advice.summary.trim() : ''
+      const showSummary = summary.length > 0 && summary !== String(result.summary || '').trim()
+      const blocks = []
+      if (systems.length > 0) {
+        blocks.push(block('systems', '系统评估', 'grid', h('div', null,
+          systems.map((system, index) => h('div', { key: 'sys-' + index, style: { display: 'flex', gap: 8, alignItems: 'flex-start', padding: '6px 0', borderBottom: index < systems.length - 1 ? '1px dashed ' + C.border : 'none' } },
+            h('span', { 'aria-hidden': true, style: { width: 6, height: 6, borderRadius: '50%', background: deepStatusColor(system.status), marginTop: 7, flexShrink: 0 } }),
+            h('div', { style: { minWidth: 0, flex: 1 } },
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+                h('strong', { style: { fontWeight: 650, fontSize: 12 } }, system.system || '未命名系统'),
+                h(Chip, { tone: deepStatusTone(system.status) }, system.status || '数据不足'),
+                h(DeepCitationRefs, { ctx, ids: deepAdviceEvidenceIds(ctx, 'systems', index), onSelectEvidence: onPick })),
+              system.finding ? h('div', { style: { color: C.sub, fontSize: 12, marginTop: 1, lineHeight: 1.6, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, system.finding) : null,
+              system.advice ? h('div', { style: { fontSize: 12, marginTop: 2, lineHeight: 1.6, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, '改善方向：' + system.advice) : null)))), true))
+      }
+      if (risks.length > 0) {
+        blocks.push(block('risks', '健康风险提示', 'alert', h('div', null,
+          risks.map((risk, index) => h('div', { key: 'risk-' + index, style: { display: 'flex', gap: 8, alignItems: 'flex-start', padding: '6px 0', borderBottom: index < risks.length - 1 ? '1px dashed ' + C.border : 'none' } },
+            h('span', { 'aria-hidden': true, style: { width: 5, height: 5, borderRadius: '50%', background: deepLevelColor(risk.level), marginTop: 7, flexShrink: 0 } }),
+            h('div', { style: { minWidth: 0, flex: 1 } },
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+                h('strong', { style: { fontWeight: 650, fontSize: 12 } }, risk.title || '风险提示'),
+                h(Chip, { tone: levelTone(risk.level) }, risk.level ? levelText(risk.level) : '未分级'),
+                risk.system ? h('span', { style: { color: C.sub, fontSize: 11 } }, String(risk.system)) : null,
+                h(DeepCitationRefs, { ctx, ids: deepAdviceEvidenceIds(ctx, 'risks', index), onSelectEvidence: onPick })),
+              risk.detail ? h('div', { style: { color: C.sub, fontSize: 12, marginTop: 1, lineHeight: 1.6, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, risk.detail) : null)))), false))
+      }
+      const simpleBlock = (kind, title, icon, items, dotColor) => {
+        if (items.length === 0) return null
+        return block(kind, title, icon, h('div', null,
+          items.map((raw, index) => {
+            const entry = raw && typeof raw === 'object' ? raw : { title: '', detail: itemText(raw) }
+            return h('div', { key: kind + '-' + index, style: { display: 'flex', gap: 7, alignItems: 'flex-start', padding: '5px 0', borderBottom: index < items.length - 1 ? '1px dashed ' + C.border : 'none', fontSize: 12, lineHeight: 1.62 } },
+              h('span', { 'aria-hidden': true, style: { width: 5, height: 5, borderRadius: '50%', background: dotColor, marginTop: 7, flexShrink: 0 } }),
+              h('div', { style: { minWidth: 0, flex: 1 } },
+                h('strong', { style: { fontWeight: 600 } }, entry.title || '建议'),
+                entry.detail ? h('span', null, '：', h('span', { style: { color: 'color-mix(in srgb, ' + C.text + ' 88%, ' + C.sub + ')' } }, String(entry.detail))) : null,
+                h(DeepCitationRefs, { ctx, ids: deepAdviceEvidenceIds(ctx, kind, index), onSelectEvidence: onPick })))
+          })), false)
+      }
+      const dietBlock = simpleBlock('diet', '饮食建议', 'book', diet, C.ok)
+      if (dietBlock) blocks.push(dietBlock)
+      const fitnessBlock = simpleBlock('fitness', '健身建议', 'heart', fitness, C.ok)
+      if (fitnessBlock) blocks.push(fitnessBlock)
+      const monitoringBlock = simpleBlock('monitoring', '建议补充的监测', 'clock', monitoring, C.warn)
+      if (monitoringBlock) blocks.push(monitoringBlock)
+      if (trend.length > 0) {
+        blocks.push(block('trend', '趋势解读', 'timeline', h('div', null,
+          trend.map((entry, index) => h('div', { key: 'trend-' + index, style: { display: 'flex', gap: 7, alignItems: 'flex-start', padding: '5px 0', borderBottom: index < trend.length - 1 ? '1px dashed ' + C.border : 'none', fontSize: 12, lineHeight: 1.62 } },
+            h('span', { 'aria-hidden': true, style: { width: 5, height: 5, borderRadius: '50%', background: C.brand, marginTop: 7, flexShrink: 0 } }),
+            h('div', { style: { minWidth: 0, flex: 1 } },
+              h('span', { style: { wordBreak: 'break-word' } }, entry),
+              h(DeepCitationRefs, { ctx, ids: deepAdviceEvidenceIds(ctx, 'trend', index), onSelectEvidence: onPick }))))), true))
+      }
+      return h('div', { id: 'hm-deep-advice', style: DS.card },
+        h('div', { style: DS.headRow },
+          h('div', { style: DS.cardTitle },
+            h(DeepIcon, { name: 'book', size: 15, style: { color: C.brand } }),
+            '健康建议',
+            h('span', { style: DS.cardSub }, '基于《长寿管理》框架 · 每条数据性建议可追溯到证据'))),
+        showSummary ? h('div', { style: { fontSize: 12.5, lineHeight: 1.7, marginBottom: 10, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, summary) : null,
+        blocks.length === 0
+          ? h('div', { style: DS.tiny }, '本次结果没有可展示的健康建议。')
+          : h('div', { style: { display: 'grid', gridTemplateColumns: twoUp ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)', gap: '12px 18px' } }, blocks),
+        h('div', { style: { color: C.sub, fontSize: 11, marginTop: 10, lineHeight: 1.6 } },
+          '以上建议基于你保存的健康资料与《长寿管理》框架生成，仅供健康管理参考，不能替代医生诊断；请勿据此自行调整用药或停药。'))
+    }
+
+    function DeepTraceAccordion(props) {
+      const view = props && props.view && typeof props.view === 'object' ? props.view : {}
+      const [open, setOpen] = useState(false)
+      const trace = asArray(view.trace).filter((entry) => entry && typeof entry === 'object')
+      const stepEntries = trace.filter((entry) => entry.type === 'step')
+      const counts = deepViewTraceCounts(view)
+      const durationText = deepFormatDuration(deepViewDurationMs(view))
+      const bodyId = 'hm-deep-trace-' + String(view.id || 'run').replace(/[^a-zA-Z0-9_-]/g, '')
+      const modelText = deepModelText(view.model)
+      const validation = view.validation && typeof view.validation === 'object' ? view.validation : null
+      const reduced = deepReducedMotion()
+      const stepCountText = [counts.steps + ' 步', counts.tools + ' 次只读检索', durationText].filter(Boolean).join(' · ')
+      const metaChips = []
+      if (modelText) metaChips.push(h(Chip, { key: 'model', tone: 'idle' }, '模型 ' + modelText))
+      if (view.sessionId) metaChips.push(h('span', { key: 'session', title: String(view.sessionId), style: { display: 'inline-flex', alignItems: 'center', padding: '1px 8px', borderRadius: 999, fontSize: 11, background: C.layer2, color: C.sub, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, '独立会话 ' + deepShortHash(view.sessionId, 22)))
+      if (view.evidence && view.evidence.hash) metaChips.push(h(Chip, { key: 'hash', tone: 'idle' }, '快照 ' + deepShortHash(view.evidence.hash, 8)))
+      if (view.promptVersion !== undefined && view.promptVersion !== null) metaChips.push(h(Chip, { key: 'prompt', tone: 'idle' }, '提示词 v' + view.promptVersion))
+      if (validation && validation.checked) metaChips.push(h(Chip, { key: 'validation', tone: 'idle' }, '引用校验 ' + (Number.isFinite(Number(validation.citations)) ? Number(validation.citations) : 0) + ' 条'))
+      return h('div', { style: Object.assign({}, DS.card, { padding: 0, overflow: 'hidden', marginBottom: 14 }) },
+        h('button', {
+          type: 'button', className: 'hm-deep-focusable', 'aria-expanded': open ? 'true' : 'false', 'aria-controls': bodyId,
+          onClick: () => setOpen((current) => !current),
+          style: { width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, background: 'transparent', border: 'none', padding: '13px 16px', cursor: 'pointer', textAlign: 'left', color: C.text, fontFamily: 'inherit' },
+        },
+          h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 7, flexWrap: 'wrap', minWidth: 0 } },
+            h(DeepIcon, { name: 'list', size: 15, style: { color: C.brand } }),
+            h('span', { style: { fontSize: 13, fontWeight: 650 } }, '分析过程'),
+            h('span', { style: { fontSize: 11, color: C.sub, fontWeight: 400 } }, stepCountText + ' · 仅显示步骤和工具摘要，不展示模型内部思考')),
+          h('span', { 'aria-hidden': true, style: { color: C.sub, flexShrink: 0, transition: reduced ? 'none' : 'transform 0.18s ease', transform: open ? 'rotate(90deg)' : 'none' } }, h(DeepIcon, { name: 'chevronRight', size: 15 }))),
+        h('div', { id: bodyId, style: { display: open ? 'block' : 'none', padding: '2px 16px 15px' } },
+          h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px 8px', marginBottom: 10, fontSize: 11, color: C.sub, alignItems: 'center' } }, metaChips),
+          validation && asArray(validation.warnings).length > 0 ? h('div', { style: Object.assign({}, S.warnBox, { fontSize: 11 }) },
+            asArray(validation.warnings).map((warning, index) => h('div', { key: String(index) }, '· ' + itemText(warning)))) : null,
+          trace.length === 0
+            ? h('div', { style: DS.tiny }, '本次没有保存可展示的过程记录。')
+            : h('div', { style: { display: 'flex', flexDirection: 'column' } },
+              trace.filter((entry) => entry.type === 'snapshot').map((entry, index) => h('div', { key: 'snapshot-' + index, style: { display: 'grid', gridTemplateColumns: '26px minmax(0, 1fr)', gap: 9, padding: '7px 0' } },
+                h('span', { 'aria-hidden': true, style: { width: 22, height: 22, borderRadius: '50%', background: deepWithAlpha(C.ok, 10), color: C.ok, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' } }, h(DeepIcon, { name: 'shield', size: 12 })),
+                h('div', { style: { minWidth: 0 } },
+                  h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', fontSize: 12 } },
+                    h('b', { style: { fontWeight: 600 } }, '证据快照'),
+                    h('span', { style: { color: C.sub, fontSize: 10.5 } }, [entry.at ? formatStamp(entry.at) : '', deepFormatToolDuration(entry.durationMs)].filter(Boolean).join(' · '))),
+                  entry.summary ? h('div', { style: { fontSize: 11, color: C.sub, marginTop: 2, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, String(entry.summary)) : null))),
+              stepEntries.map((entry, index) => {
+                const stepNo = Number(entry.step) > 0 ? Number(entry.step) : index + 1
+                const tools = asArray(entry.tools).filter((tool) => tool && typeof tool === 'object')
+                return h('div', { key: 'step-' + index, style: { display: 'grid', gridTemplateColumns: '26px minmax(0, 1fr)', gap: 9, padding: '7px 0' } },
+                  h('span', { 'aria-hidden': true, style: { width: 22, height: 22, borderRadius: '50%', background: deepWithAlpha(C.brand, 10), color: C.brand, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 10.5, fontWeight: 650 } }, String(stepNo)),
+                  h('div', { style: { minWidth: 0 } },
+                    h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', fontSize: 12 } },
+                      h('b', { style: { fontWeight: 600, wordBreak: 'break-word' } }, entry.summary ? String(entry.summary) : '第 ' + stepNo + ' 步 · 只读检索'),
+                      h('span', { style: { color: C.sub, fontSize: 10.5 } }, ['第 ' + stepNo + ' 步', entry.at ? formatStamp(entry.at) : '', deepFormatDuration(entry.durationMs)].filter(Boolean).join(' · '))),
+                    tools.length > 0 ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4, marginTop: 5 } },
+                      tools.map((tool, toolIndex) => {
+                        const failed = tool.status === 'error'
+                        return h('div', { key: 'tool-' + toolIndex, style: { fontSize: 11, padding: '5px 8px', borderRadius: 7, background: C.layer2, color: C.sub, minWidth: 0 } },
+                          h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 } },
+                            h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0 } },
+                              h(DeepIcon, { name: failed ? 'alert' : 'check', size: 12, style: { color: failed ? C.err : C.ok } }),
+                              h('span', { title: tool.label || tool.name, style: { color: C.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, tool.label || tool.name || '只读检索')),
+                            h('span', { style: { flexShrink: 0, textAlign: 'right', color: failed ? C.err : C.sub } }, [tool.resultSummary ? String(tool.resultSummary) : '', deepFormatToolDuration(tool.durationMs)].filter(Boolean).join(' · '))),
+                          h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '2px 10px', marginTop: 2, fontSize: 10.5, lineHeight: 1.55 } },
+                            tool.name ? h('span', { style: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace' } }, String(tool.name)) : null,
+                            tool.argsSummary ? h('span', { style: { wordBreak: 'break-word' } }, '参数：' + String(tool.argsSummary)) : null))
+                      })) : null))
+              })),
+          h('div', { style: { fontSize: 10.5, color: C.sub, marginTop: 8, lineHeight: 1.6 } },
+            '说明：分析过程在独立 Agent 会话中运行，只装配只读健康工具；不调用文件、Shell、Web 或任何写工具。最终结果通过结构与证据校验后才会保存到独立的「深度分析」记录中。')))
+    }
+
+    // --------------------------------------------------------- history drawer
+    function DeepHistoryDrawer(props) {
+      const open = Boolean(props && props.open)
+      const items = asArray(props && props.items).filter((item) => item && typeof item === 'object')
+      const records = asArray(props && props.records)
+      const drawerRef = useRef(null)
+      const onCloseRef = useRef(props && props.onClose)
+      onCloseRef.current = props && props.onClose
+
+      useEffect(() => {
+        if (!open) return
+        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
+        const onKey = (event) => {
+          if (event.key === 'Escape') {
+            try { event.stopPropagation() } catch {}
+            if (typeof onCloseRef.current === 'function') onCloseRef.current()
+            return
+          }
+          if (event.key !== 'Tab') return
+          const root = drawerRef.current
+          if (!root || typeof document === 'undefined') return
+          let nodes = []
+          try { nodes = Array.from(root.querySelectorAll('button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])')) } catch {}
+          if (nodes.length === 0) {
+            event.preventDefault()
+            try { root.focus() } catch {}
+            return
+          }
+          const first = nodes[0]
+          const last = nodes[nodes.length - 1]
+          const active = document.activeElement
+          if (event.shiftKey) {
+            if (active === first || active === root) { event.preventDefault(); try { last.focus() } catch {} }
+          } else if (active === last || active === root) {
+            event.preventDefault()
+            try { first.focus() } catch {}
+          }
+        }
+        window.addEventListener('keydown', onKey)
+        const timer = setTimeout(() => {
+          try { if (drawerRef.current && typeof drawerRef.current.focus === 'function') drawerRef.current.focus() } catch {}
+        }, 20)
+        return () => {
+          if (typeof window.removeEventListener === 'function') window.removeEventListener('keydown', onKey)
+          clearTimeout(timer)
+        }
+      }, [open])
+
+      if (!open) return null
+      return h('div', {
+        style: { position: 'fixed', inset: 0, zIndex: 900, background: 'rgba(0,0,0,0.32)', display: 'flex', justifyContent: 'flex-end', alignItems: 'stretch' },
+        onMouseDown: (event) => { if (event.target === event.currentTarget && typeof props.onClose === 'function') props.onClose() },
+      },
+        h('aside', {
+          ref: drawerRef, tabIndex: -1, role: 'dialog', 'aria-modal': 'true', 'aria-label': '历史分析',
+          style: { width: 'min(410px, 92vw)', height: '100%', boxSizing: 'border-box', overflow: 'auto', background: C.layer, borderLeft: '1px solid ' + C.border2, padding: '18px 16px', boxShadow: '-12px 0 40px rgba(0,0,0,0.18)', color: C.text, outline: 'none' },
+        },
+          h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 4 } },
+            h('h3', { style: { margin: 0, fontSize: 15, fontWeight: 650 } }, '历史分析'),
+            h(Button, { small: true, onClick: props.onClose, 'aria-label': '关闭历史分析', title: '关闭历史分析' }, h(DeepIcon, { name: 'x', size: 12 }), '关闭')),
+          h('div', { style: { color: C.sub, fontSize: 11, marginBottom: 12, lineHeight: 1.6 } },
+            '每名成员保留最近 10 份深度分析；结果独立存档，不覆盖快速通道。当前共 ' + items.length + ' 条。'),
+          props.error ? h('div', { role: 'alert', style: Object.assign({}, S.warnBox, { borderColor: C.err, color: C.err, fontSize: 11.5 }) }, '载入失败：' + props.error) : null,
+          items.length === 0
+            ? h('div', { style: { padding: '28px 6px', color: C.sub, fontSize: 12, lineHeight: 1.7 } }, '还没有历史分析记录。完成一次深度分析后，结果会保留在这里。')
+            : items.map((item) => {
+              const status = item.status === 'running' ? { label: '进行中', tone: 'brand' }
+                : item.status === 'done' ? { label: '已完成', tone: 'ok' }
+                  : item.status === 'error' ? { label: '未完成', tone: 'err' }
+                    : { label: '已停止', tone: 'idle' }
+              const selected = Boolean(props.viewId && item.id === props.viewId)
+              const active = Boolean(props.activeId && item.id === props.activeId)
+              const loading = Boolean(props.loadingId && item.id === props.loadingId)
+              const risk = item.overallRiskLevel
+              let snippet = item.summary ? String(item.summary) : item.resultSummary ? String(item.resultSummary) : ''
+              if (!snippet && item.status === 'error') snippet = deepErrorInfo(item.error).title
+              if (!snippet && item.status === 'cancelled') snippet = '已停止分析，未保存结论。'
+              if (!snippet && item.status === 'running') snippet = '分析进行中，点击可查看实时进度。'
+              const targetLabel = deepTargetShortForHistory(item, records)
+              const meta = [
+                targetLabel,
+                deepModelText(item.model),
+                deepFormatDuration(item.durationMs),
+                risk ? '总体风险 ' + levelText(risk) : '',
+              ].filter(Boolean).join(' · ')
+              const canDelete = typeof props.onDelete === 'function' && item.id !== props.activeId && item.status !== 'running'
+              return h('div', {
+                key: item.id, style: {
+                  border: '1px solid ' + (selected ? deepWithAlpha(C.brand, 45) : C.border),
+                  background: selected ? 'color-mix(in srgb, ' + C.brand + ' 4%, ' + C.layer + ')' : C.layer,
+                  borderRadius: 10, padding: '10px 11px', marginBottom: 8,
+                },
+              },
+                h('button', {
+                  type: 'button', className: 'hm-deep-focusable', 'aria-current': selected ? 'true' : undefined,
+                  'aria-label': (formatStamp(item.createdAt) || '未知时间') + '，' + status.label + '，' + meta + (selected ? '，当前查看' : ''),
+                  onClick: () => { if (!loading && typeof props.onPick === 'function') void props.onPick(item) },
+                  style: { display: 'block', width: '100%', textAlign: 'left', border: 'none', background: 'transparent', padding: 0, color: C.text, fontFamily: 'inherit', cursor: loading ? 'default' : 'pointer', opacity: loading ? 0.65 : 1 },
+                },
+                  h('div', { style: { display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', marginBottom: 3 } },
+                    h('span', { style: { fontSize: 12, fontWeight: 650 } }, formatStamp(item.createdAt) || '未知时间'),
+                    h(Chip, { tone: status.tone }, loading ? '载入中…' : status.label),
+                    item.stale ? h(Chip, { tone: 'warn' }, '已过期') : null,
+                    selected ? h(Chip, { tone: 'brand' }, '当前查看') : null,
+                    active ? h(DeepLiveDot) : null),
+                  h('div', { style: { fontSize: 11, color: C.sub, lineHeight: 1.55 } }, meta),
+                  snippet ? h('div', { style: { fontSize: 11, color: C.sub, marginTop: 3, lineHeight: 1.55, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, deepShortText(snippet, 110)) : null),
+                canDelete ? h('div', { style: { display: 'flex', justifyContent: 'flex-end', marginTop: 5 } },
+                  h(Button, { small: true, kind: 'danger', onClick: () => props.onDelete(item), 'aria-label': '删除这次深度分析' }, h(DeepIcon, { name: 'trash', size: 11 }), '删除')) : null)
+            }),
+          h('div', { style: { color: C.sub, fontSize: 10.5, marginTop: 10, lineHeight: 1.6 } },
+            '删除只影响这一份深度分析，不会影响健康记录、快速建议或假设反馈。')))
+    }
+
+    // --------------------------------------------------- empty & unavailable
+    function DeepEmptyState(props) {
+      const suggestion = props && props.suggestion && typeof props.suggestion === 'object' ? props.suggestion : null
+      const reasons = asArray(suggestion && suggestion.reasons).filter((reason) => reason && typeof reason === 'object')
+      const busy = Boolean(props && props.busy)
+      const stack = Boolean(props && props.stack)
+      const features = [
+        { key: 'search', icon: 'search', title: '查得更全', text: '按需翻阅完整历史记录、原始报告文本与相关记忆，不再只看固定窗口。' },
+        { key: 'cross', icon: 'nodes', title: '交叉核对', text: '逐条标出支持与反证，区分用户记录的事实与推测；不确定时明确说明。' },
+        { key: 'trace', icon: 'list', title: '可查过程、可回原文', text: '展示模型、步数、耗时与每条引用的来源；点击证据即可查看当时保存的原文。' },
+      ]
+      return h('div', null,
+        h('div', {
+          style: Object.assign({}, DS.card, {
+            padding: '22px 20px 18px', borderColor: deepWithAlpha(C.brand, 18),
+            background: 'radial-gradient(100% 150% at 100% 0%, ' + deepWithAlpha(C.brand, 7) + ' 0%, transparent 48%), linear-gradient(180deg, color-mix(in srgb, ' + C.brand + ' 3%, ' + C.layer + '), ' + C.layer + ' 60%)',
+          }),
+        },
+          h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 6, color: C.brand, fontSize: 11, fontWeight: 600, marginBottom: 7 } }, h(DeepIcon, { name: 'sparkle', size: 14 }), '按需升级的 AI 复核'),
+          h('h3', { style: { fontSize: 19, fontWeight: 650, margin: '0 0 7px', lineHeight: 1.4 } }, '快速结果不够确定时，让 Agent 把完整资料重新核对一遍'),
+          h('p', { style: { fontSize: 13, color: C.sub, lineHeight: 1.75, maxWidth: 720, margin: '0 0 16px' } },
+            '当快速结果提示信息不足、存在证据冲突，或出现多项需要尽快评估的方向时，深度分析会在独立会话里只读检索你的体检记录和长期记忆，交叉核对后给出带原文引用的复核结果。快速结果和急症提示保持不变。'),
+          h('div', { style: { display: 'grid', gridTemplateColumns: stack ? 'minmax(0, 1fr)' : 'repeat(3, minmax(0, 1fr))', gap: 10, margin: '14px 0 16px' } },
+            features.map((feature) => h('div', { key: feature.key, style: { border: '1px solid ' + C.border, borderRadius: 11, padding: '12px 12px 11px', background: 'color-mix(in srgb, ' + C.layer + ' 86%, transparent)' } },
+              h('span', { 'aria-hidden': true, style: { width: 26, height: 26, borderRadius: 8, background: deepWithAlpha(C.brand, 10), color: C.brand, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginBottom: 7 } }, h(DeepIcon, { name: feature.icon, size: 14 })),
+              h('h4', { style: { margin: '0 0 3px', fontSize: 12.5, fontWeight: 650 } }, feature.title),
+              h('p', { style: { margin: 0, fontSize: 11.5, color: C.sub, lineHeight: 1.62 } }, feature.text)))),
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' } },
+            h(Button, { kind: 'primary', disabled: busy, onClick: props.onStart }, busy ? h(DeepSpinner, { size: 11, color: '#fff' }) : h(DeepIcon, { name: 'sparkle', size: 13 }), busy ? '正在启动…' : '开始深度分析（Agent 模式）'),
+            h('span', { style: { fontSize: 11, color: C.sub, display: 'inline-flex', alignItems: 'center', gap: 5, lineHeight: 1.5 } },
+              h(DeepIcon, { name: 'shield', size: 13, style: { color: C.ok } }),
+              '只读 · 不改建议、不改记录 · 不诊断 · 预计 30–120 秒，会多次调用模型')),
+          reasons.length > 0 ? h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 7, flexWrap: 'wrap', padding: '9px 11px', borderRadius: 10, background: 'color-mix(in srgb, ' + C.warn + ' 6%, ' + C.layer2 + ')', border: '1px solid ' + deepWithAlpha(C.warn, 22), fontSize: 11.5, marginTop: 14, color: C.sub, lineHeight: 1.65 } },
+            h('span', { 'aria-hidden': true, style: { color: C.warn, flexShrink: 0, marginTop: 1 } }, h(DeepIcon, { name: 'alert', size: 14 })),
+            h('span', null, h('strong', { style: { color: C.text } }, '快速结果提示：'), '有值得进一步核对的信号（' + reasons.map((reason) => itemText(reason.label)).filter(Boolean).join('、') + '）。可以尝试深度分析，核对完整资料后再与医生讨论。')) : null),
+        h('div', { style: Object.assign({}, DS.card, { padding: '13px 15px' }) },
+          h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' } },
+            h('div', { style: DS.cardTitle }, '快速通道保持自动运行'),
+            h(Chip, { tone: 'idle' }, '不受深度分析影响')),
+          h('div', { style: { color: C.sub, fontSize: 11, marginTop: 4, lineHeight: 1.7 } },
+            '每次保存体检/日常记录或长期记忆后，本地急症规则与单轮模型建议仍会自动更新；深度分析不会被自动触发，只有你主动点击才开始。')))
+    }
+
+    function DeepUnavailableCard(props) {
+      return h('div', { style: DS.card },
+        h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 10 } },
+          h('span', { 'aria-hidden': true, style: { width: 30, height: 30, borderRadius: 9, background: deepWithAlpha(C.warn, 10), color: C.warn, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 } }, h(DeepIcon, { name: 'alert', size: 16 })),
+          h('div', { style: { minWidth: 0, flex: 1 } },
+            h('div', { style: { fontSize: 14, fontWeight: 650, marginBottom: 4 } }, '当前无法使用深度分析'),
+            h('div', { style: { color: C.text, fontSize: 13, lineHeight: 1.65, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, props.reason || '当前没有可用的 Agent 服务，或模型不支持工具调用。'),
+            h('div', { style: { color: C.sub, fontSize: 12, marginTop: 6, lineHeight: 1.65 } },
+              '快速评估、规则预警与已有健康记录仍然可用。可以检查 DSH 的 Agent / 模型配置后重新检查；如已有深度分析结果，也可继续查看。'),
+            h('div', { style: { display: 'flex', gap: 7, flexWrap: 'wrap', marginTop: 9 } },
+              h(Button, { small: true, onClick: props.onRetry }, h(DeepIcon, { name: 'refresh', size: 12 }), '重新检查'),
+              props.hasExisting ? h(Button, { small: true, kind: 'primary', onClick: props.onShowExisting }, '查看已有深度分析结果') : null))))
+    }
+
+    function DeepLiveStatus(props) {
+      const view = props && props.view && typeof props.view === 'object' ? props.view : null
+      let text = ''
+      if (view) {
+        if (view.status === 'running') {
+          const progress = view.progress && typeof view.progress === 'object' ? view.progress : {}
+          const counts = deepViewTraceCounts(view)
+          const steps = Number(progress.steps)
+          const tools = Number(progress.toolCalls)
+          text = '深度分析进行中，第 ' + (Number.isFinite(steps) ? steps : counts.steps) + ' 步，已调用 ' + (Number.isFinite(tools) ? tools : counts.tools) + ' 次只读检索。'
+        } else if (view.status === 'done') {
+          const duration = deepFormatDuration(deepViewDurationMs(view))
+          text = '深度分析已完成' + (duration ? '，用时 ' + duration : '') + '。'
+        } else if (view.status === 'error') {
+          text = '深度分析未完成，请查看原因。'
+        } else if (view.status === 'cancelled') {
+          text = '深度分析已停止，未保存结论。'
+        }
+      }
+      return h('div', { role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true', style: DEEP_SR_ONLY }, text)
+    }
+
+    // ------------------------------------------------------- deep tab shell
+    function DeepAnalysisTab(props) {
+      const person = props && props.person && typeof props.person === 'object' ? props.person : {}
+      const personId = person.id || (props && props.personId) || ''
+      const personName = person.name || '当前成员'
+      const deepState = props && props.deepState && typeof props.deepState === 'object' ? props.deepState : null
+      const deepError = props && props.deepError ? String(props.deepError) : ''
+      const records = asArray(props && props.records).filter((record) => record && typeof record === 'object')
+      const rootRef = useRef(null)
+      const width = useDeepElementWidth(rootRef)
+      const narrow = width > 0 && width < 700
+      const stack = width > 0 && width < 920
+      const [selectedAnalysis, setSelectedAnalysis] = useState(null)
+      const [historyOpen, setHistoryOpen] = useState(false)
+      const [historyLoadingId, setHistoryLoadingId] = useState('')
+      const [historyError, setHistoryError] = useState('')
+      const [mapFilter, setMapFilter] = useState('all')
+      const [mapMode, setMapMode] = useState('graph')
+      const [groupFilter, setGroupFilter] = useState('')
+      const [selectedEvidenceId, setSelectedEvidenceId] = useState(null)
+      const [selectedConclusionId, setSelectedConclusionId] = useState(null)
+      const [showExisting, setShowExisting] = useState(false)
+      const aliveRef = useRef(true)
+      const pendingScrollRef = useRef(false)
+
+      useEffect(() => {
+        aliveRef.current = true
+        return () => { aliveRef.current = false }
+      }, [])
+
+      const activeView = deepState && deepState.active && typeof deepState.active === 'object'
+        ? deepState.active
+        : (deepState && deepState.latest && deepState.latest.status === 'running' ? deepState.latest : null)
+      const latestView = deepState && deepState.latest && typeof deepState.latest === 'object' ? deepState.latest : null
+      const unavailable = Boolean(deepState && deepState.available === false)
+      let historyList = deepState && Array.isArray(deepState.history) ? deepState.history.filter((item) => item && typeof item === 'object') : []
+      if (latestView && latestView.id && !historyList.some((item) => item.id === latestView.id)) historyList = [latestView].concat(historyList)
+      let view = selectedAnalysis || activeView || latestView || null
+      if (activeView && view && view.id === activeView.id) view = activeView
+      if (unavailable && !showExisting) view = null
+      const hasExisting = Boolean(latestView) || historyList.length > 0
+
+      useEffect(() => {
+        if (!selectedAnalysis) return
+        const id = selectedAnalysis.id
+        if (activeView && activeView.id === id) return
+        if (latestView && latestView.id === id) return
+        const history = deepState && Array.isArray(deepState.history) ? deepState.history : null
+        if (history && !history.some((item) => item && item.id === id)) {
+          setSelectedAnalysis(null)
+          setSelectedEvidenceId(null)
+          setSelectedConclusionId(null)
+        }
+      }, [deepState, selectedAnalysis, activeView, latestView])
+
+      useEffect(() => {
+        if (!pendingScrollRef.current) return
+        pendingScrollRef.current = false
+        if (!narrow || typeof document === 'undefined') return
+        const node = document.getElementById('hm-deep-inspector')
+        if (node && typeof node.scrollIntoView === 'function') {
+          try { node.scrollIntoView({ behavior: deepReducedMotion() ? 'auto' : 'smooth', block: 'start' }) } catch {}
+        }
+      }, [selectedEvidenceId, narrow])
+
+      const closeHistory = useCallback(() => {
+        setHistoryOpen(false)
+        setHistoryError('')
+        if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+          window.setTimeout(() => {
+            try {
+              const node = document.querySelector('[data-deep-history-trigger]')
+              if (node && typeof node.focus === 'function') node.focus()
+            } catch {}
+          }, 20)
+        }
+      }, [])
+
+      const refreshFromProps = () => {
+        try {
+          const result = props && typeof props.onRefresh === 'function' ? props.onRefresh() : null
+          if (result && typeof result.catch === 'function') result.catch(() => {})
+        } catch {}
+      }
+      const openHistory = () => {
+        setHistoryError('')
+        setHistoryOpen(true)
+        refreshFromProps()
+      }
+      const historyButton = () => h(Button, {
+        small: true, onClick: openHistory, 'data-deep-history-trigger': '1',
+        'aria-label': '打开历史分析，共 ' + historyList.length + ' 条',
+      }, h(DeepIcon, { name: 'history', size: 12 }), '历史分析 (' + historyList.length + ')')
+
+      const selectEvidence = (id, opts) => {
+        setSelectedConclusionId(null)
+        setSelectedEvidenceId(id || null)
+        if (opts && opts.scroll && id) pendingScrollRef.current = true
+      }
+      const selectConclusion = (id, evidenceId) => {
+        setSelectedConclusionId(id || null)
+        setSelectedEvidenceId(evidenceId || null)
+      }
+      const selectEvidenceFromDetail = (id) => selectEvidence(id, { scroll: true })
+      const clearGroup = () => setGroupFilter('')
+      const toggleGroup = (key) => {
+        const next = groupFilter === key ? '' : key
+        setGroupFilter(next)
+        if (next && typeof window !== 'undefined') {
+          window.setTimeout(() => {
+            if (typeof document === 'undefined') return
+            const node = document.getElementById('hm-deep-hypotheses')
+            if (node && typeof node.scrollIntoView === 'function') {
+              try { node.scrollIntoView({ behavior: deepReducedMotion() ? 'auto' : 'smooth', block: 'start' }) } catch {}
+            }
+          }, 40)
+        }
+      }
+      const startNew = () => {
+        setSelectedAnalysis(null)
+        if (typeof props.onStartNew === 'function') props.onStartNew()
+      }
+      const rerun = (focus, target) => {
+        setSelectedAnalysis(null)
+        setMapFilter('all')
+        setGroupFilter('')
+        setSelectedEvidenceId(null)
+        setSelectedConclusionId(null)
+        if (typeof props.onRerun === 'function') props.onRerun(focus || 'all', deepNormalizeTarget(target))
+      }
+
+      const pickHistory = async (summary) => {
+        if (!summary || !summary.id) return
+        if (activeView && summary.id === activeView.id) {
+          setSelectedAnalysis(null)
+          setMapFilter('all'); setGroupFilter(''); setSelectedEvidenceId(null); setSelectedConclusionId(null)
+          closeHistory()
+          return
+        }
+        if (latestView && summary.id === latestView.id) {
+          setSelectedAnalysis(activeView && activeView.id !== latestView.id ? latestView : null)
+          setMapFilter('all'); setGroupFilter(''); setSelectedEvidenceId(null); setSelectedConclusionId(null)
+          closeHistory()
+          return
+        }
+        const pid = personId || summary.personId || ''
+        if (!pid) {
+          setHistoryError('缺少成员信息，无法载入这条分析')
+          return
+        }
+        setHistoryLoadingId(summary.id)
+        setHistoryError('')
+        try {
+          const data = await api('deepAnalysis.get', { personId: pid, analysisId: summary.id })
+          if (!aliveRef.current) return
+          const analysis = data && data.analysis
+          if (!analysis || !analysis.id) throw new Error('未返回有效的分析内容')
+          setSelectedAnalysis(analysis)
+          setMapFilter('all'); setGroupFilter(''); setSelectedEvidenceId(null); setSelectedConclusionId(null)
+          closeHistory()
+        } catch (failure) {
+          if (!aliveRef.current) return
+          setHistoryError((failure && failure.message) || String(failure))
+        } finally {
+          if (aliveRef.current) setHistoryLoadingId('')
+        }
+      }
+      const requestDelete = (item) => {
+        setHistoryOpen(false)
+        setHistoryError('')
+        if (typeof props.onDelete === 'function') props.onDelete(item)
+      }
+
+      const head = (metaParts, actions, extra) => h('div', { style: DS.head },
+        h('div', { style: DS.headText },
+          h('h2', { style: DS.title }, '深度分析', h(DeepAgentBadge), extra || null),
+          h('div', { style: DS.meta }, deepMetaParts(metaParts))),
+        actions && actions.length > 0 ? h('div', { style: DS.actions }, actions) : null)
+
+      let body = null
+
+      if (!deepState) {
+        if (deepError) {
+          body = h(React.Fragment, null,
+            head([personName, '加载失败'], []),
+            h('div', { style: DS.card },
+              h('div', { role: 'alert', style: { display: 'flex', alignItems: 'flex-start', gap: 10 } },
+                h('span', { 'aria-hidden': true, style: { width: 30, height: 30, borderRadius: 9, background: deepWithAlpha(C.err, 10), color: C.err, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 } }, h(DeepIcon, { name: 'alert', size: 16 })),
+                h('div', { style: { minWidth: 0, flex: 1 } },
+                  h('div', { style: { fontSize: 14, fontWeight: 650, marginBottom: 4 } }, '无法加载深度分析状态'),
+                  h('div', { style: { color: C.text, fontSize: 13, lineHeight: 1.65, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, deepError),
+                  h('div', { style: { color: C.sub, fontSize: 12, marginTop: 6, lineHeight: 1.65 } }, '状态加载失败不会影响已有记录与快速建议；可能与此前加载失败或插件服务暂时不可用有关。'),
+                  h('div', { style: { marginTop: 9 } }, h(Button, { small: true, onClick: refreshFromProps }, h(DeepIcon, { name: 'refresh', size: 12 }), '重新加载'))))))
+        } else {
+          body = h(React.Fragment, null,
+            head([personName, '正在加载…'], []),
+            h('div', { style: DS.card },
+              h('div', { role: 'status', 'aria-live': 'polite', style: { display: 'flex', alignItems: 'center', gap: 8, color: C.sub, fontSize: 13 } }, h(DeepSpinner, { size: 14 }), '正在加载深度分析…')))
+        }
+      } else if (unavailable && !showExisting) {
+        body = h(React.Fragment, null,
+          head([personName, '暂不可用'], hasExisting ? [historyButton()] : []),
+          h(DeepUnavailableCard, {
+            reason: deepState.unavailableReason || '',
+            onRetry: refreshFromProps,
+            hasExisting,
+            onShowExisting: () => setShowExisting(true),
+          }))
+      } else if (!view) {
+        if (unavailable) {
+          body = h(React.Fragment, null,
+            head([personName, '暂不可用'], historyList.length > 0 ? [historyButton()] : []),
+            h(DeepUnavailableCard, { reason: deepState.unavailableReason || '', onRetry: refreshFromProps, hasExisting: false }))
+        } else {
+          body = h(React.Fragment, null,
+            head([personName, '尚无针对当前资料的深度分析结果'], historyList.length > 0 ? [historyButton()] : []),
+            h(DeepEmptyState, { suggestion: deepState.suggestion, busy: Boolean(props.deepStarting), stack, onStart: startNew }))
+        }
+      } else if (view.status === 'running') {
+        body = h(DeepRunningView, {
+          view, personName, historyCount: historyList.length, onOpenHistory: openHistory, onCancel: props.onCancel,
+        })
+      } else if (view.status === 'done') {
+        const result = view.result && typeof view.result === 'object' ? view.result : null
+        const ctx = result ? buildDeepContext(result, view.evidence) : null
+        const isHistorical = Boolean(latestView && view.id !== latestView.id)
+        const canRerun = !unavailable && !activeView && !props.deepStarting
+        const counts = deepViewTraceCounts(view)
+        const durationText = deepFormatDuration(deepViewDurationMs(view))
+        const citationsCount = result ? asArray(result.citations).length : 0
+        const actions = [historyButton()]
+        if (activeView && view.id !== activeView.id) {
+          actions.push(h(Button, { small: true, kind: 'primary', onClick: () => setSelectedAnalysis(null) }, h(DeepIcon, { name: 'clock', size: 12 }), '查看运行进度'))
+        }
+        actions.push(h(Button, {
+          small: true, disabled: !canRerun,
+          title: unavailable ? '当前无法重新分析' : activeView ? '当前已有分析在运行' : '重新分析会再次调用模型并单独保存结果',
+          onClick: () => rerun(view.focus, view.target),
+        }, h(DeepIcon, { name: 'refresh', size: 12 }), '重新分析'))
+        const meta = [
+          personName,
+          '目标：' + deepTargetLabel(view),
+          deepModelText(view.model) ? '模型 ' + deepModelText(view.model) : null,
+          counts.steps > 0 ? counts.steps + ' / ' + deepFirstPositive([view.budget && view.budget.maxSteps, view.progress && view.progress.maxSteps], 6) + ' 步' : null,
+          counts.tools > 0 ? counts.tools + ' 次只读检索' : null,
+          durationText ? '用时 ' + durationText : null,
+          citationsCount > 0 ? '引用 ' + citationsCount + ' 条' : null,
+          view.evidence && view.evidence.hash ? h(React.Fragment, null, '快照 ', h('span', { style: DS.mono }, deepShortHash(view.evidence.hash, 8))) : null,
+          isHistorical ? '历史结果' : null,
+        ]
+        const staleBanner = view.stale ? h('div', {
+          role: 'status',
+          style: { border: '1px solid ' + deepWithAlpha(C.warn, 45), borderLeft: '4px solid ' + C.warn, borderRadius: 10, background: 'color-mix(in srgb, ' + C.warn + ' 7%, ' + C.layer + ')', padding: '10px 12px', marginBottom: 14, display: 'flex', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' },
+        },
+          h('span', { 'aria-hidden': true, style: { color: C.warn, flexShrink: 0, marginTop: 1 } }, h(DeepIcon, { name: 'alert', size: 16 })),
+          h('div', { style: { flex: '1 1 240px', minWidth: 0 } },
+            h('div', { style: { fontSize: 13, fontWeight: 650 } }, '这份结果基于旧资料'),
+            h('div', { style: { fontSize: 12, color: C.sub, marginTop: 2, lineHeight: 1.65 } },
+              deepStaleText(view) + '。你仍可查看下方结果' + (view.evidence && view.evidence.snapshotAt ? '（快照时间 ' + formatStamp(view.evidence.snapshotAt) + '）' : '') + '，或基于最新资料重新分析。')),
+          h(Button, {
+            small: true, disabled: !canRerun, title: unavailable ? '当前无法重新分析' : activeView ? '当前已有分析在运行' : undefined,
+            onClick: () => rerun(view.focus, view.target), style: { alignSelf: 'center' },
+          }, h(DeepIcon, { name: 'refresh', size: 12 }), '基于最新资料重新分析')) : null
+        const missingResult = h('div', { style: DS.card },
+          h('div', { role: 'alert', style: { display: 'flex', alignItems: 'flex-start', gap: 10 } },
+            h('span', { 'aria-hidden': true, style: { width: 30, height: 30, borderRadius: 9, background: deepWithAlpha(C.warn, 10), color: C.warn, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 } }, h(DeepIcon, { name: 'alert', size: 16 })),
+            h('div', { style: { minWidth: 0, flex: 1 } },
+              h('div', { style: { fontSize: 14, fontWeight: 650, marginBottom: 4 } }, '这份分析缺少可展示的结构化结果'),
+              h('div', { style: { color: C.sub, fontSize: 12.5, lineHeight: 1.65 } }, '分析记录存在，但结果内容为空或已损坏。已有健康记录与快速建议不受影响；可以重新分析生成新结果。'),
+              h('div', { style: { marginTop: 9 } }, h(Button, { small: true, kind: 'primary', disabled: !canRerun, onClick: () => rerun(view.focus, view.target) }, h(DeepIcon, { name: 'refresh', size: 12 }), '重新分析')))))
+        body = h(React.Fragment, null,
+          head(meta, actions),
+          staleBanner,
+          result && ctx ? h(React.Fragment, null,
+            h(DeepSummaryCard, { view, result, groupFilter, onToggleGroup: toggleGroup, onClearGroup: clearGroup }),
+            h(DeepEvidenceMap, {
+              key: 'map-' + view.id, ctx, viewId: view.id, filter: mapFilter, onFilterChange: setMapFilter,
+              mode: mapMode, onModeChange: setMapMode, narrow, stack,
+              selectedEvidenceId, selectedConclusionId, onSelectEvidence: selectEvidence, onSelectConclusion: selectConclusion,
+              onOpenSource: props.onOpenSource,
+            }),
+            h('div', { style: { display: 'grid', gridTemplateColumns: stack ? 'minmax(0, 1fr)' : 'minmax(0, 1.12fr) minmax(0, 0.88fr)', gap: 14, alignItems: 'start', marginBottom: 14 } },
+              h(DeepTimelineStrip, { ctx, selectedEvidenceId, onSelectEvidence: selectEvidenceFromDetail }),
+              h(DeepSystemMatrix, { ctx })),
+            h(DeepHypothesesSection, {
+              ctx, groupFilter, onClearGroup: clearGroup, viewId: view.id,
+              selectedEvidenceId, onSelectEvidence: selectEvidenceFromDetail,
+            }),
+            h(DeepAdviceSections, { ctx, twoUp: width >= 760, onSelectEvidence: selectEvidenceFromDetail }),
+            h(DeepTraceAccordion, { key: 'trace-' + view.id, view })) : missingResult)
+      } else {
+        const cancelled = view.status === 'cancelled'
+        const info = cancelled
+          ? { title: '已停止分析，不保存结论', body: '已停止分析，本次没有保存半成品结论；已有记录、快速建议与急症提示均不受影响。', raw: '', code: '' }
+          : deepErrorInfo(view.error)
+        const counts = deepViewTraceCounts(view)
+        const durationText = deepFormatDuration(deepViewDurationMs(view))
+        const trace = asArray(view.trace)
+        const canRetry = !unavailable && !activeView && !props.deepStarting
+        const actions = [historyButton()]
+        if (activeView && view.id !== activeView.id) {
+          actions.push(h(Button, { small: true, kind: 'primary', onClick: () => setSelectedAnalysis(null) }, h(DeepIcon, { name: 'clock', size: 12 }), '查看运行进度'))
+        }
+        const meta = [
+          personName,
+          '目标：' + deepTargetLabel(view),
+          deepModelText(view.model) ? '模型 ' + deepModelText(view.model) : null,
+          view.evidence && view.evidence.hash ? h(React.Fragment, null, '快照 ', h('span', { style: DS.mono }, deepShortHash(view.evidence.hash, 8))) : null,
+          view.status === 'error' ? '未完成' : '已停止',
+        ]
+        const iconColor = cancelled ? C.idle : C.err
+        const errorCard = h('div', { style: DS.card },
+          h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 10 } },
+            h('span', { 'aria-hidden': true, style: { width: 30, height: 30, borderRadius: 9, background: deepWithAlpha(iconColor, 10), color: iconColor, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 } }, h(DeepIcon, { name: cancelled ? 'stop' : 'alert', size: 16 })),
+            h('div', { style: { minWidth: 0, flex: 1 } },
+              h('div', { style: { fontSize: 14, fontWeight: 650, marginBottom: 4 } }, info.title),
+              h('div', { style: { fontSize: 13, lineHeight: 1.65, color: C.text, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, info.body),
+              info.raw && info.raw !== info.title && info.raw !== info.body
+                ? h('div', { style: { fontSize: 11.5, color: C.sub, marginTop: 4, lineHeight: 1.6, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, '详情：' + info.raw)
+                : null,
+              h('div', { style: { color: C.sub, fontSize: 11.5, marginTop: 6, lineHeight: 1.6 } },
+                [cancelled ? '用户停止' : '未生成有效结论', durationText ? '用时 ' + durationText : '', counts.steps > 0 ? '模型步数 ' + counts.steps : '', counts.tools > 0 ? '只读检索 ' + counts.tools + ' 次' : '', view.createdAt ? '开始于 ' + formatStamp(view.createdAt) : ''].filter(Boolean).join(' · ')),
+              h('div', { style: { color: C.sub, fontSize: 12, marginTop: 6, lineHeight: 1.65 } }, '已有健康记录、快速建议与急症提示不受影响。'),
+              h('div', { style: { display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center', marginTop: 9 } },
+                h(Button, { small: true, kind: 'primary', disabled: !canRetry, title: unavailable ? '当前无法重新分析' : activeView ? '当前已有分析在运行' : undefined, onClick: () => rerun(view.focus, view.target) }, h(DeepIcon, { name: 'refresh', size: 12 }), '重试'),
+                trace.length > 0 ? h('span', { style: DS.tiny }, '可在下方查看已完成步骤与工具摘要') : null))))
+        body = h(React.Fragment, null,
+          head(meta, actions),
+          errorCard,
+          trace.length > 0 ? h(DeepTraceAccordion, { key: 'trace-' + view.id, view }) : null)
+      }
+
+      let topNotice = null
+      if (deepState && deepError) {
+        topNotice = h('div', { role: 'status', style: Object.assign({}, S.warnBox, { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 12 }) },
+          h('span', { style: { flex: '1 1 220px' } }, '无法刷新深度分析状态：' + deepError + '。当前显示的是上次加载的结果。'),
+          h(Button, { small: true, onClick: refreshFromProps }, '重新加载'))
+      } else if (unavailable && showExisting) {
+        topNotice = h('div', { role: 'status', style: Object.assign({}, S.warnBox, { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 12 }) },
+          h('span', { style: { flex: '1 1 220px' } }, '深度分析当前不可用；以下为已有结果，暂时无法重新分析。'),
+          h(Button, { small: true, onClick: () => setShowExisting(false) }, '返回'))
+      }
+
+      return h('div', { ref: rootRef, style: { minWidth: 0 } },
+        topNotice,
+        view ? h(DeepLiveStatus, { view }) : null,
+        body,
+        h(DeepHistoryDrawer, {
+          open: historyOpen, items: historyList, viewId: view ? view.id : '', activeId: activeView ? activeView.id : '',
+          loadingId: historyLoadingId, error: historyError, onClose: closeHistory,
+          records,
+          onPick: (item) => { void pickHistory(item) },
+          onDelete: typeof props.onDelete === 'function' ? requestDelete : null,
+        }))
+    }
+
     function HealthPanel() {
       const [view, setView] = useState({ status: 'loading', people: [], dataDir: '', today: '', model: undefined, error: '' })
       const [selectedId, setSelectedId] = useState(null)
@@ -2551,8 +5215,26 @@ window.__ModuleLoader__.load({
       const [confirm, setConfirm] = useState(null)
       const [memory, setMemory] = useState(null)
       const [memoryError, setMemoryError] = useState('')
+      const [deepState, setDeepState] = useState(null)
+      const [deepError, setDeepError] = useState('')
+      const [deepStarting, setDeepStarting] = useState(false)
+      const [deepStartError, setDeepStartError] = useState('')
+      const [deepConfirm, setDeepConfirm] = useState(null)
+      const [deepDismissed, setDeepDismissed] = useState('')
       const noticeTimer = useRef(null)
       const memoryRequestRef = useRef(0)
+      const deepRequestRef = useRef(0)
+      const deepActiveRef = useRef(null)
+      const selectedIdRef = useRef(selectedId)
+      const deepAliveRef = useRef(true)
+
+      useEffect(() => {
+        deepAliveRef.current = true
+        return () => {
+          deepAliveRef.current = false
+          deepRequestRef.current += 1
+        }
+      }, [])
 
       const showNotice = useCallback((kind, text) => {
         setNotice({ kind, text })
@@ -2610,6 +5292,58 @@ window.__ModuleLoader__.load({
         }
       }, [])
 
+      // Deep-analysis state is per member. The request sequence discards stale
+      // replies when the member switches, and the previous active id lets us
+      // detect a real active -> done/error transition (never on first load).
+      const loadDeep = useCallback(async (personId) => {
+        if (!personId) {
+          deepRequestRef.current += 1
+          deepActiveRef.current = null
+          setDeepState(null)
+          setDeepError('')
+          return null
+        }
+        // A slow reply for a previous member must never overwrite the panel.
+        if (selectedIdRef.current !== personId) return null
+        const seq = deepRequestRef.current + 1
+        deepRequestRef.current = seq
+        try {
+          const data = await api('deepAnalysis.state', { personId })
+          if (seq !== deepRequestRef.current || deepAliveRef.current === false) return null
+          const nextActive = data && data.active && typeof data.active === 'object' ? data.active : null
+          const nextActiveId = (nextActive ? String(nextActive.id || '') : '')
+            || (data && data.latest && data.latest.status === 'running' ? String(data.latest.id || '') : '')
+          const previousActiveId = deepActiveRef.current
+          if (previousActiveId && nextActiveId !== previousActiveId) {
+            let finished = null
+            if (data && data.latest && data.latest.id === previousActiveId) finished = data.latest
+            if (!finished && data && Array.isArray(data.history)) finished = data.history.find((item) => item && item.id === previousActiveId) || null
+            const finishedStatus = finished && finished.status ? finished.status : ''
+            if (finishedStatus === 'done') {
+              const duration = deepFormatDuration(deepViewDurationMs(finished))
+              showNotice('ok', '深度分析已完成' + (duration ? ' · 用时 ' + duration : ''))
+            } else if (finishedStatus === 'error') {
+              showNotice('err', '深度分析未完成：' + deepErrorInfo(finished.error).title)
+            }
+          }
+          deepActiveRef.current = nextActiveId || null
+          setDeepState(data || null)
+          setDeepError('')
+          return data
+        } catch (error) {
+          if (seq !== deepRequestRef.current || deepAliveRef.current === false) return null
+          setDeepError((error && error.message) || String(error))
+          return null
+        }
+      }, [showNotice])
+
+      const refreshMemoryAndDeep = useCallback(async (personId) => {
+        if (!personId) return null
+        const memoryData = await loadMemory(personId)
+        if (selectedIdRef.current === personId) void loadDeep(personId)
+        return memoryData
+      }, [loadMemory, loadDeep])
+
       /** Apply a state returned by a mutation (capture/update/delete/refresh/feedback) directly. */
       const applyMemoryState = useCallback((nextState, personId) => {
         if (!nextState || typeof nextState !== 'object' || !personId) return false
@@ -2617,8 +5351,9 @@ window.__ModuleLoader__.load({
         memoryRequestRef.current += 1
         setMemory(nextState)
         setMemoryError('')
+        if (selectedIdRef.current === personId) void loadDeep(personId)
         return true
-      }, [])
+      }, [loadDeep])
 
       useEffect(() => {
         loadState().then((data) => {
@@ -2660,11 +5395,61 @@ window.__ModuleLoader__.load({
         }
       }, [selectedId, analysisStatus, loadMemory])
 
+      // Switching members resets deep-analysis state immediately and invalidates
+      // any in-flight state response (the run itself keeps going server-side).
+      useEffect(() => {
+        selectedIdRef.current = selectedId
+        deepRequestRef.current += 1
+        deepActiveRef.current = null
+        setDeepState(null)
+        setDeepError('')
+        setDeepStarting(false)
+        setDeepStartError('')
+        setDeepConfirm(null)
+        setDeepDismissed('')
+        if (selectedId) void loadDeep(selectedId)
+      }, [selectedId, loadDeep])
+
+      const deepRunningId = deepState && deepState.active && deepState.active.id
+        ? String(deepState.active.id)
+        : deepState && deepState.latest && deepState.latest.status === 'running' ? String(deepState.latest.id || '') : ''
+
+      useEffect(() => {
+        if (!selectedId || !deepRunningId) return
+        let cancelled = false
+        let inFlight = false
+        let ticks = 0
+        const timer = setInterval(() => {
+          if (cancelled || inFlight) return
+          ticks += 1
+          // Poll gently in a hidden tab so the server stays quiet.
+          if (typeof document !== 'undefined' && document.hidden && ticks % 3 !== 0) return
+          inFlight = true
+          Promise.resolve(loadDeep(selectedId)).catch(() => {}).finally(() => { inFlight = false })
+        }, 1000)
+        return () => {
+          cancelled = true
+          clearInterval(timer)
+        }
+      }, [selectedId, deepRunningId, loadDeep])
+
+      // When the automatic fast evaluation finishes, its suggestion may change;
+      // refresh the deep state without waiting for another mutation.
+      const previousAnalysisStatusRef = useRef('')
+      useEffect(() => {
+        const previous = previousAnalysisStatusRef.current
+        previousAnalysisStatusRef.current = analysisStatus
+        if (!selectedId) return
+        if ((previous === 'pending' || previous === 'running') && (analysisStatus === 'done' || analysisStatus === 'error')) {
+          void loadDeep(selectedId)
+        }
+      }, [analysisStatus, selectedId, loadDeep])
+
       const refreshAll = useCallback(async () => {
         const data = await loadState()
-        if (selectedId) await Promise.all([loadDetail(selectedId), loadMemory(selectedId)])
+        if (selectedId) await Promise.all([loadDetail(selectedId), loadMemory(selectedId), loadDeep(selectedId)])
         return data
-      }, [loadState, loadDetail, loadMemory, selectedId])
+      }, [loadState, loadDetail, loadMemory, loadDeep, selectedId])
 
       const createPerson = async (form) => {
         const data = await api('person.create', form)
@@ -2758,20 +5543,258 @@ window.__ModuleLoader__.load({
         }
       }
 
+      // ------------------------------------------------- deep action flows
+      const deepReady = useCallback(() => {
+        if (!selectedId) return false
+        if (!deepState) {
+          showNotice('err', deepError ? '深度分析状态加载失败：' + deepError : '深度分析状态仍在加载，请稍候再试')
+          return false
+        }
+        if (deepState.available === false) {
+          showNotice('err', deepState.unavailableReason || '当前无法使用深度分析（没有可用的 Agent 服务或模型不支持工具调用）')
+          return false
+        }
+        return true
+      }, [selectedId, deepState, deepError, showNotice])
+
+      const openDeepFor = useCallback((focus, target, fromNudge) => {
+        if (!deepReady()) return
+        if (deepState.active) {
+          setTab('deep')
+          return
+        }
+        const wantedTarget = deepNormalizeTarget(target)
+        const latest = deepState.latest
+        if (deepLatestMatchesTarget(latest, wantedTarget)) {
+          setTab('deep')
+          return
+        }
+        const suggestion = deepState.suggestion && typeof deepState.suggestion === 'object' ? deepState.suggestion : null
+        const reason = fromNudge && suggestion && suggestion.recommended === true
+          ? { kind: 'suggestion', reasons: asArray(suggestion.reasons) }
+          : { kind: 'manual' }
+        setDeepStartError('')
+        setDeepConfirm({
+          focus: focus === 'advice' || focus === 'hypotheses' ? focus : 'all',
+          target: wantedTarget,
+          reason,
+          force: Boolean(latest && latest.status === 'done'),
+        })
+      }, [deepReady, deepState])
+
+      const requestDeepRerun = useCallback((focus, target) => {
+        if (!deepReady()) return
+        if (deepState.active) {
+          setTab('deep')
+          return
+        }
+        const latest = deepState.latest
+        setDeepStartError('')
+        setDeepConfirm({
+          focus: focus === 'advice' || focus === 'hypotheses' ? focus : 'all',
+          target: deepNormalizeTarget(target),
+          reason: { kind: 'manual' },
+          force: Boolean(latest && latest.status === 'done'),
+        })
+      }, [deepReady, deepState])
+
+      const startDeep = useCallback(async () => {
+        const request = deepConfirm
+        if (!request || !selectedId || deepStarting) return
+        const personId = selectedId
+        setDeepStarting(true)
+        setDeepStartError('')
+        try {
+          const payload = { personId, target: request.target, focus: request.focus, reason: request.reason }
+          if (request.force) payload.force = true
+          const data = await api('deepAnalysis.start', payload)
+          if (!deepAliveRef.current || selectedIdRef.current !== personId) return
+          const analysis = data && data.analysis && typeof data.analysis === 'object' ? data.analysis : null
+          if (!analysis) throw new Error('插件未返回分析结果')
+          setDeepConfirm(null)
+          setDeepStartError('')
+          deepActiveRef.current = analysis.status === 'running' ? String(analysis.id || '') || null : null
+          setDeepState((current) => {
+            if (!current) return current
+            const next = Object.assign({}, current)
+            if (analysis.status === 'running') {
+              next.active = analysis
+            } else {
+              next.active = null
+              next.latest = analysis
+            }
+            return next
+          })
+          setTab('deep')
+          if (analysis.status === 'done') {
+            const duration = deepFormatDuration(deepViewDurationMs(analysis))
+            showNotice('ok', '深度分析已完成' + (duration ? ' · 用时 ' + duration : ''))
+          } else if (analysis.status === 'error') {
+            showNotice('err', '深度分析未完成：' + deepErrorInfo(analysis.error).title)
+          }
+          void loadDeep(personId)
+        } catch (error) {
+          if (!deepAliveRef.current || selectedIdRef.current !== personId) return
+          const message = (error && error.message) || String(error)
+          setDeepStartError(message)
+          showNotice('err', '无法开始深度分析：' + message)
+          void loadDeep(personId)
+        } finally {
+          if (deepAliveRef.current && selectedIdRef.current === personId) setDeepStarting(false)
+        }
+      }, [deepConfirm, selectedId, deepStarting, showNotice, loadDeep])
+
+      const cancelDeep = useCallback(async (analysisId) => {
+        if (!selectedId || !analysisId) return false
+        const personId = selectedId
+        try {
+          const data = await api('deepAnalysis.cancel', { personId, analysisId })
+          if (!deepAliveRef.current || selectedIdRef.current !== personId) return false
+          const analysis = data && data.analysis && typeof data.analysis === 'object' ? data.analysis : null
+          const stillRunning = Boolean(analysis && analysis.status === 'running')
+          if (!stillRunning) {
+            deepActiveRef.current = null
+            if (analysis) {
+              setDeepState((current) => {
+                if (!current) return current
+                const next = Object.assign({}, current)
+                if (current.active && current.active.id === analysis.id) next.active = null
+                if (!current.active || current.active.id === analysis.id) next.latest = analysis
+                return next
+              })
+            }
+          }
+          await loadDeep(personId)
+          if (!deepAliveRef.current || selectedIdRef.current !== personId) return true
+          if (stillRunning) {
+            showNotice('err', '停止请求已发送，分析仍在收尾，请稍候…')
+            return false
+          }
+          showNotice('ok', analysis && analysis.status === 'done' ? '深度分析已完成' : '已停止深度分析，未保存结论')
+          return true
+        } catch (error) {
+          if (deepAliveRef.current && selectedIdRef.current === personId) showNotice('err', '停止分析失败：' + ((error && error.message) || String(error)))
+          return false
+        }
+      }, [selectedId, loadDeep, showNotice])
+
+      const openDeepSource = useCallback((kind) => {
+        setTab(kind === 'memory' ? 'memory' : 'history')
+      }, [])
+
+      const askDeleteDeep = useCallback((summary) => {
+        if (!selectedId || !summary || !summary.id) return
+        const personId = selectedId
+        setConfirm({
+          title: '删除深度分析记录',
+          text: '确定删除 ' + (formatStamp(summary.createdAt) || '这次') + ' 的深度分析吗？删除后不可恢复；不会影响健康记录、快速建议或假设反馈。',
+          onConfirm: async () => {
+            setConfirm(null)
+            try {
+              await api('deepAnalysis.delete', { personId, analysisId: summary.id })
+              if (deepAliveRef.current && selectedIdRef.current === personId) {
+                await loadDeep(personId)
+                showNotice('ok', '已删除这条深度分析记录')
+              }
+            } catch (error) {
+              if (deepAliveRef.current) showNotice('err', '删除失败：' + ((error && error.message) || String(error)))
+            }
+          },
+        })
+      }, [selectedId, loadDeep, showNotice])
+
       const person = detail && detail.person
       const advice = detail && detail.advice
       const modelText = view.model && view.model.model ? `${view.model.provider} / ${view.model.model}${view.model.imageSupported === false ? '（不支持图片）' : ''}` : view.model && view.model.error ? view.model.error : '—'
       const scopedMemory = memory && (!memory.personId || memory.personId === (person && person.id)) ? memory : null
       const visibleAlerts = scopedMemory ? asArray(scopedMemory.alerts).filter((alert) => alert && typeof alert === 'object') : []
+      const deepSuggestion = deepState && deepState.suggestion && typeof deepState.suggestion === 'object' ? deepState.suggestion : null
+      const deepNudgeSig = deepState ? [
+        person ? person.id : selectedId || '',
+        deepRunningId || '',
+        deepState.latest ? deepState.latest.id || '' : '',
+        deepState.latest ? deepState.latest.status || '' : '',
+        deepState.latest && deepState.latest.stale ? 'stale' : '',
+        deepState.latest && deepState.latest.staleReason ? deepState.latest.staleReason : '',
+        deepState.latest && deepState.latest.evidence && deepState.latest.evidence.hash ? deepState.latest.evidence.hash : '',
+        deepSuggestion && deepSuggestion.recommended ? 'rec' : 'no',
+        asArray(deepSuggestion && deepSuggestion.reasons).map((reason) => (reason && reason.code) || '').join(','),
+      ].join('|') : ''
+      const adviceRecords = detail && Array.isArray(detail.records) ? detail.records : []
+      let adviceLatestRecord = null
+      adviceRecords.forEach((record) => {
+        if (!record || !record.id) return
+        if (!adviceLatestRecord || String(record.date || '').localeCompare(String(adviceLatestRecord.date || '')) >= 0) adviceLatestRecord = record
+      })
+      const adviceTarget = adviceLatestRecord ? { kind: 'record', recordId: adviceLatestRecord.id } : { kind: 'person' }
       const tabs = [
         ['overview', '概览'],
         ['memory', '长期记忆'],
         ['hypotheses', '可能的问题'],
         ['history', '历史记录'],
         ['advice', '健康建议'],
+        ['deep', '深度分析'],
       ]
+      const deepCommonProps = {
+        deepState, deepStarting, deepDismissedSig: deepDismissed, deepNudgeSig,
+        onDeepDismiss: setDeepDismissed,
+        onOpenDeep: () => setTab('deep'),
+      }
 
+      let tabContent = null
+      if (person) {
+        if (tab === 'overview') {
+          tabContent = h(OverviewTab, { detail, advice, deepState, onOpenTab: setTab })
+        } else if (tab === 'memory') {
+          tabContent = h(MemoryTab, {
+            key: person.id,
+            personId: person.id,
+            memory: scopedMemory,
+            memoryError,
+            today: view.today || '',
+            onRefresh: () => refreshMemoryAndDeep(person.id),
+            onState: (state) => applyMemoryState(state, person.id),
+            showNotice,
+          })
+        } else if (tab === 'hypotheses') {
+          tabContent = h(HypothesesTab, Object.assign({
+            key: person.id,
+            personId: person.id,
+            memory: scopedMemory,
+            memoryError,
+            onRefresh: () => refreshMemoryAndDeep(person.id),
+            onState: (state) => applyMemoryState(state, person.id),
+            showNotice,
+            globalAlerts: true,
+            onDeepStart: (fromNudge) => openDeepFor('hypotheses', { kind: 'person' }, fromNudge === true),
+          }, deepCommonProps))
+        } else if (tab === 'history') {
+          tabContent = h(HistoryTab, { detail, onRefresh: refreshAll, onDeleteRecord: deleteRecord, onBusy: setBusyText, onError: (text) => showNotice('err', text) })
+        } else if (tab === 'advice') {
+          tabContent = h(AdviceTab, Object.assign({
+            advice, onRegenerate: regenerate, busy: busyText.length > 0,
+            onDeepStart: (fromNudge) => openDeepFor('advice', adviceTarget, fromNudge === true),
+          }, deepCommonProps))
+        } else if (tab === 'deep') {
+          tabContent = h(DeepAnalysisTab, {
+            key: person.id,
+            person,
+            personId: person.id,
+            records: detail && Array.isArray(detail.records) ? detail.records : [],
+            deepState,
+            deepError,
+            deepStarting,
+            onRefresh: () => loadDeep(person.id),
+            onStartNew: () => openDeepFor('all', { kind: 'person' }, false),
+            onRerun: requestDeepRerun,
+            onCancel: cancelDeep,
+            onOpenSource: openDeepSource,
+            onDelete: askDeleteDeep,
+          })
+        }
+      }
       return h('div', { style: S.page },
+        h('style', null, DEEP_CSS),
         h(MemberList, {
           people: view.people,
           selectedId,
@@ -2797,36 +5820,47 @@ window.__ModuleLoader__.load({
             h('div', { style: S.toolbar },
               h(Button, { small: true, onClick: () => { refreshAll().then(() => showNotice('ok', '已刷新')).catch((error) => showNotice('err', error.message)) } }, '刷新'))),
           view.error ? h('div', { style: Object.assign({}, S.warnBox, { margin: '10px 24px 0' }) }, `无法连接插件服务：${view.error}`) : null,
-          person ? h('div', { style: S.tabs },
-            tabs.map(([key, label]) => h('button', { key, type: 'button', style: S.tab(tab === key), onClick: () => setTab(key) }, label))) : null,
+          person ? h('div', { style: S.tabs, role: 'tablist', 'aria-label': '健康管理分区' },
+            tabs.map(([key, label]) => {
+              const active = tab === key
+              const isDeep = key === 'deep'
+              const running = isDeep && Boolean(deepRunningId)
+              return h('button', {
+                key, id: 'hm-tab-' + key, type: 'button', role: 'tab', tabIndex: active ? 0 : -1,
+                'aria-selected': active ? 'true' : 'false', 'aria-controls': 'hm-tabpanel-' + key,
+                'aria-label': isDeep ? '深度分析（Agent 模式）' + (running ? '，运行中' : '') : undefined,
+                style: Object.assign({}, S.tab(active), isDeep ? { display: 'inline-flex', alignItems: 'center', gap: 5 } : {}),
+                onClick: () => setTab(key),
+                onKeyDown: (event) => {
+                  if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft' && event.key !== 'Home' && event.key !== 'End') return
+                  event.preventDefault()
+                  const currentIndex = tabs.findIndex((entry) => entry[0] === key)
+                  let nextIndex = currentIndex
+                  if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabs.length
+                  else if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + tabs.length) % tabs.length
+                  else if (event.key === 'Home') nextIndex = 0
+                  else if (event.key === 'End') nextIndex = tabs.length - 1
+                  const nextKey = tabs[nextIndex][0]
+                  setTab(nextKey)
+                  if (typeof document !== 'undefined') {
+                    try {
+                      const node = document.getElementById('hm-tab-' + nextKey)
+                      if (node && typeof node.focus === 'function') node.focus()
+                    } catch {}
+                  }
+                },
+              },
+                running && !deepStarting ? h('span', { 'aria-hidden': true, className: 'hm-deep-breathe', style: { width: 6, height: 6, borderRadius: '50%', background: C.brand, display: 'inline-block', flexShrink: 0 } }) : null,
+                isDeep ? h(DeepIcon, { name: 'sparkle', size: 13, style: { color: active ? C.brand : C.sub } }) : null,
+                label,
+                isDeep ? h('span', { style: { display: 'inline-flex', alignItems: 'center', padding: '0 6px', borderRadius: 999, fontSize: 10, lineHeight: '16px', fontWeight: 600, color: C.brand, background: deepWithAlpha(C.brand, 12), border: '1px solid ' + deepWithAlpha(C.brand, 24), whiteSpace: 'nowrap' } }, 'Agent') : null)
+            })) : null,
           h('div', { style: S.scroll },
-            h('div', { style: S.content },
+            h('div', Object.assign({}, S.content, tab === 'deep' ? { maxWidth: 1040 } : {}, person ? { role: 'tabpanel', id: 'hm-tabpanel-' + tab, 'aria-labelledby': 'hm-tab-' + tab } : {}),
               !person ? h('div', { style: S.empty }, view.status === 'loading' ? '加载中…' : '先在左侧添加一个成员，或选择已有成员。')
                 : h(React.Fragment, null,
                   visibleAlerts.length > 0 ? h(AlertsBanner, { alerts: visibleAlerts }) : null,
-                  tab === 'overview' ? h(OverviewTab, { detail, advice, onOpenTab: setTab })
-                    : tab === 'memory' ? h(MemoryTab, {
-                      key: person.id,
-                      personId: person.id,
-                      memory: scopedMemory,
-                      memoryError,
-                      today: view.today || '',
-                      onRefresh: () => loadMemory(person.id),
-                      onState: (state) => applyMemoryState(state, person.id),
-                      showNotice,
-                    })
-                      : tab === 'hypotheses' ? h(HypothesesTab, {
-                        key: person.id,
-                        personId: person.id,
-                        memory: scopedMemory,
-                        memoryError,
-                        onRefresh: () => loadMemory(person.id),
-                        onState: (state) => applyMemoryState(state, person.id),
-                        showNotice,
-                        globalAlerts: true,
-                      })
-                        : tab === 'history' ? h(HistoryTab, { detail, onRefresh: refreshAll, onDeleteRecord: deleteRecord, onBusy: setBusyText, onError: (text) => showNotice('err', text) })
-                          : h(AdviceTab, { advice, onRegenerate: regenerate, busy: busyText.length > 0 }))))),
+                  tabContent)))),
         dialog === 'person-create' ? h(PersonForm, { onClose: () => setDialog(null), onSubmit: createPerson }) : null,
         dialog === 'person-edit' && person ? h(PersonForm, { initial: person, onClose: () => setDialog(null), onSubmit: updatePerson }) : null,
         dialog === 'daily' && person ? h(DailyForm, { today: view.today, onClose: () => setDialog(null), onSubmit: saveDaily }) : null,
@@ -2842,6 +5876,21 @@ window.__ModuleLoader__.load({
           h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8 } },
             h(Button, { onClick: () => setConfirm(null) }, '取消'),
             h(Button, { kind: 'danger', onClick: confirm.onConfirm }, '确认删除'))) : null,
+        deepConfirm && person ? h(DeepConfirmDialog, {
+          person,
+          records: detail && Array.isArray(detail.records) ? detail.records : [],
+          memory: scopedMemory,
+          target: deepConfirm.target,
+          focus: deepConfirm.focus,
+          defaultModel: deepState && deepState.model ? deepState.model : view.model,
+          latest: deepState ? deepState.latest : null,
+          available: deepState ? deepState.available !== false : true,
+          unavailableReason: deepState && deepState.unavailableReason ? deepState.unavailableReason : '',
+          busy: deepStarting,
+          error: deepStartError,
+          onClose: () => { if (!deepStarting) { setDeepConfirm(null); setDeepStartError('') } },
+          onConfirm: () => { void startDeep() },
+        }) : null,
         notice ? h('div', { style: S.notice(notice.kind) }, notice.text) : null,
         busyText ? h('div', { style: S.busy }, h('span', { style: { width: 8, height: 8, borderRadius: 8, background: C.brand, display: 'inline-block' } }), busyText) : null)
     }
