@@ -358,6 +358,7 @@ export class HealthInference {
     const recent = sortedEvents.slice(0, 45)
     const olderImportant = sortedEvents.slice(45).filter((event) => keyPattern.test(String(event.text || ''))).slice(0, 15)
     const chosenEvents = [...recent, ...olderImportant].sort((left, right) => String(right.date || '').localeCompare(String(left.date || '')))
+    const sortedRecords = Array.from(records).sort((left, right) => String(right?.date || '').localeCompare(String(left?.date || '')) || String(right?.createdAt || '').localeCompare(String(left?.createdAt || '')))
 
     const linesHead = []
     const age = ageFrom(person.birthDate)
@@ -374,7 +375,7 @@ export class HealthInference {
     for (const line of linesHead) { lines.push(line) }
     used = lines.join('\n').length
     for (const event of chosenEvents) addEvent(event)
-    for (const record of records.slice(0, 12)) addRecord(record)
+    for (const record of sortedRecords.slice(0, 12)) addRecord(record)
     lines.push('</evidence>')
     lines.push('', `请只基于上面的 <evidence> 输出 JSON；最多 ${this.maxHypotheses()} 条 hypotheses。`)
     const realName = typeof person.name === 'string' ? person.name.trim() : ''

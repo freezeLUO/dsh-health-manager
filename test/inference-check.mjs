@@ -369,6 +369,20 @@ async function testEngine() {
     const cleared = await fresh.getState(alice.id)
     check('deleting all events clears alerts', cleared.alerts.length === 0)
 
+    // Prompt evidence must use the most recent records, not the oldest stored ones.
+    const carol = await store.createPerson({ name: '推断丙', sex: 'unknown' })
+    for (let index = 1; index <= 15; index += 1) {
+      const day = String(index).padStart(2, '0')
+      await store.addRecord(carol.id, { kind: 'daily', date: `2026-11-${day}`, summary: `排序测试 ${index}`, notes: `排序测试记录 ${index}` })
+    }
+    const carolRecords = await store.listRecords(carol.id)
+    check('listRecords keeps oldest-first order', carolRecords.length === 15 && carolRecords.every((item, index) => index === 0 || String(carolRecords[index - 1].date) <= String(item.date)))
+    const orderPrompt = inference.buildEvidencePrompt(carol, [], carolRecords, [], {})
+    const promptRecordIds = [...orderPrompt.allowed.keys()]
+    const newestTwelve = carolRecords.slice(-12).map((item) => item.id).reverse()
+    check('prompt includes the newest 12 records and excludes older ones', promptRecordIds.length === 12 && newestTwelve.every((id) => promptRecordIds.includes(id)) && !promptRecordIds.includes(carolRecords[0].id))
+    check('prompt lists records from newest to oldest', promptRecordIds.join(',') === newestTwelve.join(','))
+
     // Gateway routes (e.g. opencode-go) require a session-routing header.
     // HealthAdvisor must forward an explicit sessionId, or synthesize a
     // non-empty fallback for UI/tool calls that have no caller session.
