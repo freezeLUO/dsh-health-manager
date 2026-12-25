@@ -6,6 +6,7 @@ import { HealthStore } from '../host/store.js'
 import { buildIndicator, deriveIndicators, abnormalOf } from '../host/indicators.js'
 import { parseModelJson, normalizeAdvice, buildAdvicePayload } from '../host/llm.js'
 import { frameworkText, SYSTEMS } from '../host/longevity.js'
+import { toLosslessJson } from '../host/tools.js'
 
 const failures = []
 const check = (name, ok) => {
@@ -107,11 +108,22 @@ function testAdviceHelpers() {
   check('payload names framework system', payload.includes('代谢失衡系统'))
 }
 
+function testToolJson() {
+  console.log('tool json output')
+  const value = { id: 'p_1', name: '张三', lastCheckup: undefined, age: 41, nested: { note: undefined, value: 'ok' }, list: [1, undefined, { skip: undefined, keep: true }] }
+  const normalized = toLosslessJson(value)
+  check('undefined object fields are dropped', !Object.hasOwn(normalized, 'lastCheckup') && !Object.hasOwn(normalized.nested, 'note') && normalized.nested.value === 'ok')
+  check('undefined array items become null', normalized.list.length === 3 && normalized.list[1] === null && normalized.list[2].keep === true)
+  check('normalized output is lossless JSON', JSON.stringify(JSON.parse(JSON.stringify(normalized))) === JSON.stringify(normalized))
+  check('undefined-only wrapper does not throw', toLosslessJson(undefined) === null)
+}
+
 try {
   testIndicators()
   testFramework()
   await testStore()
   testAdviceHelpers()
+  testToolJson()
 } catch (error) {
   failures.push('unexpected error')
   console.error(error)

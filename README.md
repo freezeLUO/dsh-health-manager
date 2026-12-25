@@ -11,7 +11,9 @@
 
 > ⚠️ 本插件是健康管理辅助工具，所有风险提示/建议仅供健康管理参考，**不能替代医生诊断或处方**。出现急症或危险信号时请立即联系急救（中国大陆 120）或前往急诊。
 
-> 版本说明：`v0.3.1` 为合并发布版，包含原计划 `v0.2.0` 的长期记忆核心（文字/文件/语音、检索、工具与界面）和 `v0.3.0` 的实时推断（确定性急症规则 + 后台 LLM 风险假设与反馈），并合入真实安装联调中修复的问题（含网关 `x-opencode-session` 路由、否定语义误报等）。
+> 版本说明：
+> - `v0.3.2`：PDF 渲染改为内置 PDFium（无需安装 Poppler/Ghostscript），支持识别 PDF 全部页面（超过 20 页自动分批识别、去重合并）；修复保存体检记录后自动生成健康建议因模型超时/瞬时失败或输出上限而未写入的问题；修复 `health_*` 工具在成员暂无记录时输出被 Host 拒绝的问题。
+> - `v0.3.1` 为合并发布版，包含原计划 `v0.2.0` 的长期记忆核心（文字/文件/语音、检索、工具与界面）和 `v0.3.0` 的实时推断（确定性急症规则 + 后台 LLM 风险假设与反馈），并合入真实安装联调中修复的问题（含网关 `x-opencode-session` 路由、否定语义误报等）。
 
 ## 数据存放
 
@@ -35,16 +37,17 @@
 
 ```sh
 # 从 GitHub 安装（本机 profile 为 desktop）
-dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.3.1'
+dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.3.2'
 
 # 公开可访问时也可用简写
-dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.3.1
+dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.3.2
 
 # 或者从本地目录安装
+pnpm install
 dsh plugin --profile desktop add <本目录的绝对路径>
 ```
 
-也可以在 Web UI 的插件管理面板里安装本地目录或 tarball。安装后在侧边栏出现「健康管理」入口。其他环境请把 `desktop` 换成实际 profile 名（如 `web`）。
+本地目录安装前先执行 `pnpm install`，把插件依赖（含内置 PDF 渲染引擎）装好。也可以在 Web UI 的插件管理面板里安装本地目录或 tarball。安装后在侧边栏出现「健康管理」入口。其他环境请把 `desktop` 换成实际 profile 名（如 `web`）。
 
 卸载：
 
@@ -92,14 +95,16 @@ dsh plugin --profile desktop remove dsh-plugin-health-manager
 
 ## 识别与生成流程
 
-1. **上传报告** → 点击选择文件，或把文件直接拖进「上传体检报告」对话框（拖入后自动开始识别）；PDF 用本机 Poppler（`pdftoppm`/`pdftocairo`，已随 MiKTeX 安装；没有时可用 Ghostscript）按页转成图片；照片在浏览器里压缩；然后 **图片直接交给多模态模型**（不做本地 OCR/文本解析）。一次可上传一个 PDF、最多 6 张照片/截图，或一个文本文件。
+1. **上传报告** → 点击选择文件，或把文件直接拖进「上传体检报告」对话框（拖入后自动开始识别）；PDF 由插件内置的 PDFium 渲染引擎（WebAssembly，随依赖安装，无需另装 Poppler / Ghostscript）按页转成图片；照片在浏览器里压缩；然后 **图片直接交给多模态模型**（不做本地 OCR/文本解析）。一次可上传一个 PDF、最多 6 张照片/截图，或一个文本文件。
 2. 模型返回结构化指标 → 面板展示**可编辑的确认表**（日期、机构/备注、小结、指标与参考范围都可改、可删、可加）。
 3. 点「确认保存并生成建议」→ 写入 `health.json` → 基于《长寿管理》框架生成风险与建议 → 同一个请求返回并展示（即“推送”）。
 4. 日常数据也一样：保存 → 写入 JSON → 推送一次该更新的建议。
 5. 新增记忆/日常/体检记录后，后台还会更新长期健康假设（`memory/hypotheses.json`）。
 
-> PDF 渲染依赖本机有 `pdftoppm`/`pdftocairo` 或 Ghostscript；如果都没有，PDF 上传会提示改用截图或粘贴文字。
+> PDF 渲染由插件自带的 `@hyzyla/pdfium`（PDFium WebAssembly）完成，开箱即用，不依赖本机安装任何 PDF 工具；默认按 120 DPI 渲染 PDF 的**全部页面**，不会按页数截断。页数较多时会自动分批识别（每批最多 20 页，相邻批次重叠 1 页，结果自动去重合并），确保每一页都被读取。只有 PDF 已加密或损坏时才会读取失败，界面会建议改用报告截图或粘贴文字。
 > 面板代码更新后，刷新一次 Web 页面即可加载最新客户端代码。
+
+> 模型调用是直连 Harness `llm` 服务的单次请求，不经过 Agent 循环的自动重试；因此插件会对限流、服务器错误、传输中断、空响应等瞬时失败自动短暂重试（最多 3 次，其中超时最多重试 1 次），避免「保存后自动生成建议」因一次网络抖动而失败。单次尝试的超时由配置里的 `requestTimeoutMs` 控制（默认 180 秒）。如果仍然失败，界面会提示原因，可稍后点击「重新生成建议」。
 
 ## 长寿管理框架
 
@@ -146,7 +151,7 @@ dsh plugin --profile desktop remove dsh-plugin-health-manager
 
 ## 开发
 
-纯 JavaScript，无需构建：Host 入口 `index.js`，Client 模块 `client.js`，Host 逻辑在 `host/`（`memory.js` 记忆库、`inference.js`/`inference-rules.js` 推断、`memory-tools.js` 工具）。改动后重启 `dsh web` 或让插件重新加载即可。
+纯 JavaScript，无需构建：Host 入口 `index.js`，Client 模块 `client.js`，Host 逻辑在 `host/`（`memory.js` 记忆库、`inference.js`/`inference-rules.js` 推断、`memory-tools.js` 工具、`pdf-images.js` 内置 PDF 渲染）。本地开发先执行一次 `pnpm install` 安装依赖（`@hyzyla/pdfium` 提供内置 PDF 渲染引擎）。改动后重启 `dsh web` 或让插件重新加载即可。
 
 自检（无需浏览器）：
 
@@ -155,6 +160,9 @@ node test/selftest.mjs          # Host：指标计算、健康 JSON 读写、建
 node test/render-check.mjs      # Client：用桩 React 渲染所有面板组件 + 文件校验/拖放测试
 node test/memory-selftest.mjs   # Host：长期记忆存储、检索、附件、导入接口
 node test/inference-check.mjs   # Host：急症规则、证据校验、后台假设/反馈
+node test/pdf-render-check.mjs  # Host：内置 PDFium 渲染与 PNG 编码
+node test/extract-batch-check.mjs # Host：长 PDF 分批识别、去重合并与记忆材料转写
+node test/llm-retry-check.mjs  # Host：模型瞬时失败自动重试与建议输出上限
 ```
 
 开发计划与调研见 [docs/plans/long-term-health-memory.md](docs/plans/long-term-health-memory.md)。

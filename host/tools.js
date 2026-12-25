@@ -11,6 +11,33 @@ import { adviceToText } from './llm.js'
 import { abnormalOf, buildIndicator, seriesOf } from './indicators.js'
 import { SYSTEMS } from './longevity.js'
 
+/**
+ * Tool results cross the Harness boundary as plain JSON. Optional fields that
+ * hold `undefined` (for example "last checkup" for a brand-new member) are
+ * dropped by JSON.stringify, which makes tool output look lossy to the Host's
+ * output check. Normalize once here so every health tool returns plain,
+ * lossless JSON values.
+ * @param {unknown} value
+ * @returns {unknown}
+ */
+export function toLosslessJson(value) {
+  if (value === null) return null
+  if (Array.isArray(value)) return value.map((item) => (item === undefined ? null : toLosslessJson(item)))
+  if (value instanceof Date) return value.toISOString()
+  if (typeof value === 'object') {
+    const result = {}
+    for (const [key, item] of Object.entries(value)) {
+      if (item === undefined || typeof item === 'function' || typeof item === 'symbol') continue
+      result[key] = toLosslessJson(item)
+    }
+    return result
+  }
+  if (typeof value === 'number' && !Number.isFinite(value)) return null
+  if (typeof value === 'bigint') return value.toString()
+  if (typeof value === 'undefined' || typeof value === 'function' || typeof value === 'symbol') return null
+  return value
+}
+
 /** Build one registry-ready tool definition without depending on dsh-tools. */
 export function defineTool({ name, description, parameters, execute }) {
   return {
@@ -22,7 +49,8 @@ export function defineTool({ name, description, parameters, execute }) {
       render: (_args, value) => [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }],
     },
     async execute(args) {
-      return await execute(args ?? {})
+      const result = await execute(args ?? {})
+      return toLosslessJson(result)
     },
   }
 }

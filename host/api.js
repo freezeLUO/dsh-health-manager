@@ -234,7 +234,6 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
         else source.transcript = text.slice(0, 20000)
       } else if (isPdf) {
         const rendered = await renderPdfPages(buffer)
-        if (rendered.truncated) warnings.push(`这份材料页数较多，只读取了前 ${rendered.pages} 页`)
         const described = await describeMemoryMaterial({
           advisor,
           getAttachments: () => (typeof getAttachments === 'function' ? getAttachments() : undefined),
@@ -365,7 +364,6 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
       } catch (error) {
         throw Object.assign(new Error(`${error instanceof Error ? error.message : String(error)}\n文件已归档到 reports/。`), { statusCode: 400 })
       }
-      if (rendered.truncated) warnings.push(`报告页数较多，只识别了前 ${rendered.pages} 页；其余页如需纳入，请截图补充上传。`)
       extraction = await advisor.extractReport({ images: rendered.images })
       source = { type: 'pdf', fileName: stored.name, reportPath: stored.reportPath, mime }
     } else if (mime.startsWith('image/')) {

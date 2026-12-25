@@ -7,6 +7,7 @@
  * notes that keep dates, drug names, doses and numbers. The model only
  * transcribes/organizes the material; it must not diagnose or invent facts.
  */
+import { pageBatches } from './llm.js'
 
 const MATERIAL_SYSTEM = `你是健康记录整理助手。请把用户提供的材料忠实整理成可以直接存入个人健康记忆的简体中文文字。
 要求：
@@ -56,15 +57,28 @@ export async function describeMemoryMaterial({ advisor, getAttachments, images, 
     })
     refs.push(ref)
   }
-  const text = await advisor.complete({
-    system: MATERIAL_SYSTEM,
-    user: MEMORY_MATERIAL_USER(fileName),
-    images: refs,
-    maxTokens: 1800,
-    signal,
-    sessionId,
-  })
-  return { text: cleanMaterialText(text, 16000), imageCount: list.length }
+  // Page images are requested in bounded batches so long PDFs are transcribed
+  // in full instead of overflowing the route's per-request image budget.
+  const batches = pageBatches(list.length, undefined, 0)
+  const parts = []
+  for (let index = 0; index < batches.length; index += 1) {
+    const { start, end } = batches[index]
+    const batchNote = batches.length > 1
+      ? `\n\n这是一份共 ${list.length} 页的材料，分 ${batches.length} 批整理；本批是第 ${index + 1} 批（第 ${start + 1}-${end} 页）。请只整理本批页面。`
+      : ''
+    const text = await advisor.complete({
+      system: MATERIAL_SYSTEM,
+      user: `${MEMORY_MATERIAL_USER(fileName)}${batchNote}`,
+      images: refs.slice(start, end),
+      maxTokens: 1800,
+      signal,
+      sessionId,
+    })
+    const cleaned = cleanMaterialText(text, 16000)
+    if (cleaned.length > 0) parts.push(cleaned)
+    if (signal?.aborted) break
+  }
+  return { text: cleanMaterialText(parts.join('\n\n'), 16000), imageCount: list.length }
 }
 
 export { MATERIAL_SYSTEM }

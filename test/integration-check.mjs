@@ -27,6 +27,7 @@ import { join } from 'node:path'
 import { HealthStore, localDate, localTimestamp } from '../host/store.js'
 import { HealthMemory } from '../host/memory.js'
 import { createApiHandler } from '../host/api.js'
+import { buildTestPdf } from './pdf-fixture.mjs'
 
 const failures = []
 const check = (name, ok, detail = '') => {
@@ -201,13 +202,24 @@ function createAdvisorStub() {
       calls.complete.push({ ...input, images: Array.isArray(input?.images) ? [...input.images] : input?.images })
       return '图片整理结果：手环截图显示昨晚睡眠 6.5 小时，步数 8200。'
     },
-    async extractReport() {
-      calls.extractReport.push(true)
+    async extractReport(input) {
+      calls.extractReport.push({ images: Array.isArray(input?.images) ? input.images : [] })
       return { indicators: [], summary: '', reportDate: '' }
     },
-    async generateAdvice() {
+    async generateAdvice(input) {
       calls.generateAdvice.push(true)
-      return { summary: 'stub advice', overallRiskLevel: 'low', systems: [], risks: [], diet: [], fitness: [], monitoring: [], trend: [] }
+      const record = input?.record
+      const person = input?.person
+      return {
+        id: `a_stub${String(calls.generateAdvice.length).padStart(6, '0')}`,
+        personId: person?.id,
+        recordId: record?.id,
+        recordDate: record?.date,
+        createdAt: localTimestamp(),
+        askedAt: localDate(),
+        model: 'stub-provider/stub-vision-model',
+        summary: 'stub advice', overallRiskLevel: 'low', systems: [], risks: [], diet: [], fitness: [], monitoring: [], trend: [],
+      }
     },
   }
 }
@@ -357,6 +369,34 @@ async function main() {
     check('memory.state 缺 personId → 400 缺少成员参数', noPerson.status === 400 && noPerson.json?.ok === false && noPerson.json?.error?.message === '缺少成员参数')
     const ghostState = await postAction('memory.state', { personId: 'p_0000000000' })
     check('memory.state 不存在成员 → 404 成员不存在', ghostState.status === 404 && ghostState.json?.ok === false && ghostState.json?.error?.message === '成员不存在')
+
+    /* ------------------------------------------------------------ */
+    console.log('POST /upload: 内置 PDFium 渲染 PDF 并交给多模态模型')
+    const uploadPdf = async ({ personId, fileName, bytes }) => {
+      const response = await fetch(`${base}/upload`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/pdf',
+          'x-hm-person': personId,
+          'x-hm-filename': encodeURIComponent(fileName),
+          'x-hm-date': '2026-12-25',
+        },
+        body: bytes,
+      })
+      const raw = await response.text()
+      let json
+      try { json = JSON.parse(raw) } catch { json = undefined }
+      return { status: response.status, json }
+    }
+    const pdfBytes = buildTestPdf(2)
+    const pdfUpload = await uploadPdf({ personId: alice.id, fileName: '测试体检报告.pdf', bytes: pdfBytes })
+    const pdfDraft = pdfUpload.json?.data?.draft
+    check('PDF 上传 → 200 {ok:true,data:{draft}}（无需系统 PDF 工具）', pdfUpload.status === 200 && pdfUpload.json?.ok === true && pdfDraft?.kind === 'checkup' && pdfDraft?.date === '2026-12-25' && pdfDraft?.source?.type === 'pdf' && pdfDraft?.source?.mime === 'application/pdf', JSON.stringify(pdfUpload.json))
+    check('内置渲染器把 2 页 PDF 转成 PNG 图片交给模型', advisorStub.calls.extractReport.length === 1 && advisorStub.calls.extractReport[0].images?.length === 2 && advisorStub.calls.extractReport[0].images.every((image) => image.mediaType === 'image/png' && Buffer.isBuffer(image.data) && image.data.subarray(0, 8).toString('hex') === '89504e470d0a1a0a') && advisorStub.calls.extractReport[0].images[0].name === '第 1 页' && advisorStub.calls.extractReport[0].images[1].name === '第 2 页')
+    check('PDF 上传警告不出现系统渲染工具提示', Array.isArray(pdfDraft?.warnings) && pdfDraft.warnings.every((warning) => !/pdftoppm|ghostscript|poppler|渲染工具/i.test(warning)), JSON.stringify(pdfDraft?.warnings))
+    const brokenUpload = await uploadPdf({ personId: alice.id, fileName: '损坏的报告.pdf', bytes: Buffer.from('not a pdf at all') })
+    check('损坏 PDF → 400 友好提示（归档已说明，不提系统工具）', brokenUpload.status === 400 && brokenUpload.json?.ok === false && brokenUpload.json?.error?.message?.includes('无法自动读取') && brokenUpload.json.error.message.includes('文件已归档到 reports/') && !/pdftoppm|ghostscript|poppler|渲染工具/i.test(brokenUpload.json.error.message), JSON.stringify(brokenUpload.json))
+    check('损坏 PDF 不调用模型', advisorStub.calls.extractReport.length === 1)
 
     /* ------------------------------------------------------------ */
     console.log('memory.state: 初始状态形状（events/stats/categories/alerts/analysis）')
@@ -671,6 +711,28 @@ async function main() {
     check('memory.import 不存在成员 → 404 成员不存在', ghostImport.status === 404 && ghostImport.json?.ok === false && ghostImport.json?.error?.message === '成员不存在')
     const ghostExport = await postAction('memory.export', { personId: 'p_0000000000' })
     check('memory.export 不存在成员 → 404 成员不存在', ghostExport.status === 404 && ghostExport.json?.ok === false && ghostExport.json?.error?.message === '成员不存在')
+
+    /* ------------------------------------------------------------ */
+    console.log('record.confirm: 提交体检后自动生成并挂载健康建议')
+    const advicePerson = await store.createPerson({ name: '接口测试自动建议', sex: 'female', birthDate: '1992-02-02' })
+    const confirmed = await postAction('record.confirm', {
+      personId: advicePerson.id,
+      kind: 'checkup',
+      date: '2026-12-26',
+      indicators: [{ name: '体重', value: 60, unit: 'kg' }, { name: '收缩压', value: 118, unit: 'mmHg' }],
+      summary: '自动建议测试小结',
+      source: { type: 'text' },
+      generateAdvice: true,
+    })
+    const confirmedAdvice = confirmed.json?.data?.advice
+    check('record.confirm → 200，同步返回 advice 且没有 warnings', confirmed.status === 200 && confirmed.json?.ok === true && confirmedAdvice?.summary === 'stub advice' && Array.isArray(confirmed.json?.data?.warnings) && confirmed.json.data.warnings.length === 0, JSON.stringify(confirmed.json))
+    check('提交后自动调用 generateAdvice 一次', advisorStub.calls.generateAdvice.length === 1)
+    check('返回的 advice 指向刚保存的记录', typeof confirmedAdvice?.id === 'string' && confirmedAdvice.recordId === confirmed.json?.data?.record?.id && confirmedAdvice.personId === advicePerson.id, JSON.stringify({ advice: confirmedAdvice?.id, recordId: confirmedAdvice?.recordId }))
+    const afterConfirmDetail = await postAction('person.get', { id: advicePerson.id })
+    check('person.get 能读到刚生成的建议与记录 adviceId', afterConfirmDetail.status === 200 && afterConfirmDetail.json?.data?.advice?.id === confirmedAdvice?.id && afterConfirmDetail.json?.data?.records?.[0]?.adviceId === confirmedAdvice?.id)
+    check('提交体检后 inference.schedule 仍被触发', inferenceStub.calls.schedule.at(-1) === advicePerson.id)
+    const adviceAgain = await postAction('advice.generate', { personId: advicePerson.id, recordId: confirmed.json?.data?.record?.id })
+    check('advice.generate 手动重新生成也返回 advice', adviceAgain.status === 200 && adviceAgain.json?.ok === true && adviceAgain.json?.data?.advice?.id !== confirmedAdvice?.id)
   } catch (error) {
     failures.push('unexpected error')
     console.error(error)

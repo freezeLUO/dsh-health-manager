@@ -99,6 +99,133 @@ export function normalizeAdvice(value) {
   return { summary, overallRiskLevel, systems, risks, diet, fitness, monitoring, trend }
 }
 
+/**
+ * Page images per extraction request. DSH's pi-ai route defaults to a
+ * 20-image request budget, so 20 pages fit one call; longer PDFs are split
+ * into bounded batches that share one page at each boundary so a table or
+ * paragraph cut by the batch edge is still read in full.
+ */
+export const EXTRACT_IMAGES_PER_BATCH = 20
+const EXTRACT_BATCH_OVERLAP = 1
+/** A 20-page report can carry hundreds of indicator rows; leave room for the full JSON. */
+const EXTRACT_MAX_TOKENS = 16000
+/** Advice JSON (systems/risks/diet/fitness/monitoring) is large once a report has many indicators. */
+const ADVICE_MAX_TOKENS = 12000
+/**
+ * Direct `ctx.llm.stream()` calls do not go through DSH's agent-loop retry
+ * executor, so the plugin retries transient provider failures itself.
+ */
+const RETRYABLE_LLM_CODES = new Set([
+  'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'STREAM_CLOSED', 'EMPTY_RESPONSE', 'MALFORMED_RESPONSE', 'INVALID_RESPONSE',
+])
+const MAX_LLM_ATTEMPTS = 3
+
+/** Build an Error carrying the provider failure code (used for retry classification). */
+function llmCallError(message, code) {
+  const error = new Error(message)
+  if (typeof code === 'string' && code.length > 0) error.code = code
+  return error
+}
+
+/** Resolve after `ms`, rejecting if the caller's signal aborts first. */
+function delay(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason instanceof Error ? signal.reason : new Error('已取消'))
+      return
+    }
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(signal.reason instanceof Error ? signal.reason : new Error('已取消'))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+/**
+ * Split `total` page indexes into batches of at most `batchSize` pages,
+ * repeating `overlap` pages between consecutive batches.
+ * @param {number} total
+ * @param {number} [batchSize]
+ * @param {number} [overlap]
+ * @returns {{start: number, end: number}[]} zero-based half-open ranges
+ */
+export function pageBatches(total, batchSize = EXTRACT_IMAGES_PER_BATCH, overlap = EXTRACT_BATCH_OVERLAP) {
+  const count = Math.floor(Number(total))
+  if (!Number.isFinite(count) || count <= 0) return []
+  const size = Math.max(1, Math.floor(batchSize))
+  const safeOverlap = Math.min(size - 1, Math.max(0, Math.floor(overlap)))
+  if (count <= size) return [{ start: 0, end: count }]
+  const step = size - safeOverlap
+  const batches = []
+  for (let start = 0; start < count; start += step) {
+    const end = Math.min(count, start + size)
+    batches.push({ start, end })
+    if (end >= count) break
+  }
+  return batches
+}
+
+/** Validate and normalize one model extraction response. */
+function normalizeExtraction(parsed) {
+  if (parsed === undefined || parsed === null || typeof parsed !== 'object' || !Array.isArray(parsed.indicators)) return undefined
+  return {
+    reportDate: /^\d{4}-\d{2}-\d{2}$/.test(String(parsed.reportDate ?? '')) ? String(parsed.reportDate) : undefined,
+    institution: typeof parsed.institution === 'string' ? parsed.institution.slice(0, 120) : undefined,
+    indicators: parsed.indicators.slice(0, 300),
+    summary: typeof parsed.summary === 'string' ? parsed.summary.slice(0, 3000) : undefined,
+  }
+}
+
+/** Stable identity for cross-batch indicator de-duplication. */
+function indicatorSignature(indicator) {
+  const field = (value) => String(value ?? '').trim().toLowerCase().replace(/\s+/g, '')
+  return [
+    field(indicator?.name),
+    field(indicator?.value),
+    field(indicator?.unit),
+    field(indicator?.refLow),
+    field(indicator?.refHigh),
+  ].join('|')
+}
+
+/**
+ * Merge per-batch extractions into one report. Repeated rows from the
+ * overlapping boundary page (and repeated summary fields) collapse to the
+ * first occurrence; the first usable date/institution wins.
+ * @param {Array<{reportDate?: string, institution?: string, indicators: object[], summary?: string}>} results
+ */
+export function mergeExtractions(results) {
+  const merged = { reportDate: undefined, institution: undefined, indicators: [], summary: '' }
+  const seen = new Set()
+  const summaries = []
+  for (const result of Array.isArray(results) ? results : []) {
+    if (result === null || typeof result !== 'object') continue
+    if (merged.reportDate === undefined && typeof result.reportDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(result.reportDate)) {
+      merged.reportDate = result.reportDate
+    }
+    if (merged.institution === undefined && typeof result.institution === 'string' && result.institution.trim().length > 0) {
+      merged.institution = result.institution
+    }
+    if (typeof result.summary === 'string' && result.summary.trim().length > 0 && !summaries.includes(result.summary.trim())) {
+      summaries.push(result.summary.trim())
+    }
+    for (const indicator of Array.isArray(result.indicators) ? result.indicators : []) {
+      if (indicator === null || typeof indicator !== 'object') continue
+      const signature = indicatorSignature(indicator)
+      if (seen.has(signature)) continue
+      seen.add(signature)
+      merged.indicators.push(indicator)
+    }
+  }
+  merged.summary = summaries.join('\n').slice(0, 3000)
+  return merged
+}
+
 /** Minutes-level trend digest of one key across records. */
 function trendText(records, key, label, unit, limit = 6) {
   const points = seriesOf(records, key).slice(-limit)
@@ -242,15 +369,36 @@ export class HealthAdvisor {
     return this.resolved
   }
 
-  /** Stream one completion and return its concatenated text. */
-  async complete({ system, user, images, maxTokens = 3000, signal, sessionId }) {
+  /** Stream one completion, retrying transient provider failures with a short backoff. */
+  async complete(options) {
+    let lastError
+    for (let attempt = 0; attempt < MAX_LLM_ATTEMPTS; attempt += 1) {
+      try {
+        return await this.completeOnce(options)
+      } catch (error) {
+        lastError = error
+        const code = error?.code
+        const retryable = RETRYABLE_LLM_CODES.has(code) && !(code === 'TIMEOUT' && attempt >= 1)
+        if (options?.signal?.aborted || !retryable || attempt >= MAX_LLM_ATTEMPTS - 1) throw error
+        await delay(Math.min(4000, 600 * 2 ** attempt), options?.signal)
+      }
+    }
+    throw lastError
+  }
+
+  /** One stream attempt for {@link HealthAdvisor#complete}. */
+  async completeOnce({ system, user, images, maxTokens = 3000, signal, sessionId }) {
     const llm = this.getLlm()
     if (llm === undefined) throw new Error('当前 Harness 未提供模型服务')
     const route = await this.resolveModel()
     const controller = new AbortController()
     const onAbort = () => controller.abort(signal?.reason)
     signal?.addEventListener('abort', onAbort, { once: true })
-    const timeout = setTimeout(() => controller.abort(new Error('模型请求超时')), Math.max(5000, this.timeoutMs()))
+    let timedOut = false
+    const timeout = setTimeout(() => {
+      timedOut = true
+      controller.abort(new Error('模型请求超时'))
+    }, Math.max(5000, this.timeoutMs()))
     try {
       const content = []
       for (const image of Array.isArray(images) ? images : []) content.push({ type: 'image', attachment: image })
@@ -274,9 +422,14 @@ export class HealthAdvisor {
         else if (chunk.type === 'finish' && (chunk.reason?.kind === 'error' || chunk.reason?.kind === 'aborted')) failure = chunk.reason.failure
       }
       if (failure !== undefined) {
-        throw new Error(typeof failure?.message === 'string' && failure.message.length > 0 ? failure.message : '模型调用失败')
+        const message = typeof failure?.message === 'string' && failure.message.length > 0 ? failure.message : '模型调用失败'
+        throw llmCallError(timedOut ? '模型请求超时' : message, timedOut ? 'TIMEOUT' : failure?.code)
       }
+      if (timedOut) throw llmCallError('模型请求超时', 'TIMEOUT')
       return text
+    } catch (error) {
+      if (timedOut) throw llmCallError('模型请求超时', 'TIMEOUT')
+      throw error
     } finally {
       clearTimeout(timeout)
       signal?.removeEventListener('abort', onAbort)
@@ -284,7 +437,9 @@ export class HealthAdvisor {
   }
 
   /**
-   * Structure one report from text and/or images.
+   * Structure one report from text and/or images. PDF/long-image input is
+   * split into batches when it exceeds the per-request image budget and the
+   * batches are merged, so every page is read.
    * @returns {Promise<{reportDate?: string, institution?: string, indicators: object[], summary?: string}>}
    */
   async extractReport({ text, images, signal }) {
@@ -299,27 +454,49 @@ export class HealthAdvisor {
         imageRefs.push(await attachments.saveImage({ data: image.data, mediaType: image.mediaType, name: image.name }))
       }
     }
-    const prompt = typeof text === 'string' && text.trim().length > 0
-      ? `请从下面的体检报告文本中提取结构化数据：\n\n${text.slice(0, 30000)}`
-      : '请从图片中的体检报告提取结构化数据。'
+    const hasText = typeof text === 'string' && text.trim().length > 0
+    const refs = Array.isArray(imageRefs) ? imageRefs : []
+    if (hasText) {
+      return await this.extractStructured({
+        prompt: `请从下面的体检报告文本中提取结构化数据：\n\n${text.slice(0, 30000)}`,
+        imageRefs,
+        signal,
+      })
+    }
+    if (refs.length === 0) {
+      return await this.extractStructured({ prompt: '请从图片中的体检报告提取结构化数据。', imageRefs: refs, signal })
+    }
+    if (refs.length <= EXTRACT_IMAGES_PER_BATCH) {
+      return await this.extractStructured({ prompt: '请从图片中的体检报告提取结构化数据。', imageRefs: refs, signal })
+    }
+    const batches = pageBatches(refs.length)
+    const results = []
+    for (let index = 0; index < batches.length; index += 1) {
+      const { start, end } = batches[index]
+      const prompt = `请从图片中的体检报告提取结构化数据。这是一份共 ${refs.length} 页的体检报告，分 ${batches.length} 批识别；本批是第 ${index + 1} 批（原报告第 ${start + 1}-${end} 页，相邻批次会重叠 1 页）。请只依据本批图片提取，输出同样格式的 JSON。`
+      results.push(await this.extractStructured({ prompt, imageRefs: refs.slice(start, end), signal }))
+    }
+    return mergeExtractions(results)
+  }
+
+  /**
+   * Run one extraction request (with one correction retry for invalid JSON).
+   * @param {{prompt: string, imageRefs: object[]|undefined, signal?: AbortSignal}} options
+   * @returns {Promise<{reportDate?: string, institution?: string, indicators: object[], summary?: string}>}
+   */
+  async extractStructured({ prompt, imageRefs, signal }) {
     let lastError
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const raw = await this.complete({
         system: EXTRACT_SYSTEM,
         user: attempt === 0 ? prompt : `${prompt}\n\n注意：上一次输出不是合法 JSON，请严格只输出 JSON 对象。`,
         images: imageRefs,
-        maxTokens: 4000,
+        maxTokens: EXTRACT_MAX_TOKENS,
         signal,
       })
       const parsed = parseModelJson(raw)
-      if (parsed !== undefined && Array.isArray(parsed.indicators)) {
-        return {
-          reportDate: /^\d{4}-\d{2}-\d{2}$/.test(String(parsed.reportDate ?? '')) ? String(parsed.reportDate) : undefined,
-          institution: typeof parsed.institution === 'string' ? parsed.institution.slice(0, 120) : undefined,
-          indicators: parsed.indicators.slice(0, 300),
-          summary: typeof parsed.summary === 'string' ? parsed.summary.slice(0, 3000) : undefined,
-        }
-      }
+      const normalized = normalizeExtraction(parsed)
+      if (normalized !== undefined) return normalized
       lastError = new Error(parsed === undefined ? '模型返回的内容不是有效 JSON' : '模型未能把报告整理成结构化数据')
     }
     throw lastError ?? new Error('报告解析失败')
@@ -336,7 +513,7 @@ export class HealthAdvisor {
       const raw = await this.complete({
         system: ADVICE_SYSTEM,
         user: attempt === 0 ? payload : `${payload}\n\n上一次输出不是合法 JSON，请严格只输出 JSON 对象（不要代码块、不要解释）。`,
-        maxTokens: 4000,
+        maxTokens: ADVICE_MAX_TOKENS,
         signal,
       })
       const parsed = parseModelJson(raw)
