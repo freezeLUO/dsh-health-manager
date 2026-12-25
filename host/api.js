@@ -138,7 +138,15 @@ function draftRow(row, person) {
  * @param {import('./llm.js').HealthAdvisor} options.advisor
  * @param {() => object} options.config
  */
-export function createApiHandler({ store, advisor, config, memory, inference, getSpeech, getAttachments }) {
+export function createApiHandler({ store, advisor, config, memory, inference, getSpeech, getAttachments, deepAnalysis }) {
+  /** Friendly 503 when the optional deep-analysis manager was not injected. */
+  const requireDeepAnalysis = () => {
+    if (deepAnalysis === undefined || deepAnalysis === null) {
+      throw Object.assign(new Error('深度分析功能未启用'), { statusCode: 503 })
+    }
+    return deepAnalysis
+  }
+
   /** Generate advice for one stored record. */
   const generateAndSave = async (personId, recordId) => {
     const person = await store.getPerson(personId)
@@ -427,6 +435,10 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
       }
       case 'person.delete': {
         if (typeof payload?.id !== 'string') throw Object.assign(new Error('缺少成员 ID'), { statusCode: 400 })
+        // Stop any live deep-analysis run before the whole member folder is removed.
+        if (deepAnalysis !== undefined && deepAnalysis !== null && typeof deepAnalysis.forgetPerson === 'function') {
+          try { await deepAnalysis.forgetPerson(payload.id) } catch {}
+        }
         await store.deletePerson(payload.id)
         return sendJson(res, 200, { ok: true, data: { deleted: true } })
       }
@@ -539,6 +551,9 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
           throw Object.assign(new Error('缺少参数'), { statusCode: 400 })
         }
         await store.deleteRecord(payload.personId, payload.recordId)
+        if (deepAnalysis !== undefined && deepAnalysis !== null && typeof deepAnalysis.purgeForEvidence === 'function') {
+          try { await deepAnalysis.purgeForEvidence(payload.personId, { recordId: payload.recordId }) } catch {}
+        }
         await nudgeInference(payload.personId)
         return sendJson(res, 200, { ok: true, data: { deleted: true } })
       }
@@ -584,6 +599,9 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
           throw Object.assign(new Error('缺少成员或记忆 ID'), { statusCode: 400 })
         }
         const result = await memory.deleteEvent(payload.personId, payload.eventId)
+        if (deepAnalysis !== undefined && deepAnalysis !== null && typeof deepAnalysis.purgeForEvidence === 'function') {
+          try { await deepAnalysis.purgeForEvidence(payload.personId, { eventId: payload.eventId }) } catch {}
+        }
         await nudgeInference(payload.personId)
         return sendJson(res, 200, { ok: true, data: { deleted: result.deleted, state: await memoryState(payload.personId) } })
       }
@@ -613,6 +631,47 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
         if (inference === undefined) throw Object.assign(new Error('当前插件未启用健康推断引擎'), { statusCode: 500 })
         await inference.feedback(payload.personId, payload.hypothesisId, payload.feedback)
         return sendJson(res, 200, { ok: true, data: await memoryState(payload.personId) })
+      }
+      case 'deepAnalysis.state': {
+        if (typeof payload?.personId !== 'string' || payload.personId.length === 0) {
+          throw Object.assign(new Error('缺少成员参数'), { statusCode: 400 })
+        }
+        const manager = requireDeepAnalysis()
+        return sendJson(res, 200, { ok: true, data: await manager.state(payload.personId) })
+      }
+      case 'deepAnalysis.start': {
+        if (typeof payload?.personId !== 'string' || payload.personId.length === 0) {
+          throw Object.assign(new Error('缺少成员参数'), { statusCode: 400 })
+        }
+        const manager = requireDeepAnalysis()
+        const data = await manager.start(payload.personId, {
+          ...(payload.target !== undefined ? { target: payload.target } : {}),
+          ...(payload.focus !== undefined ? { focus: payload.focus } : {}),
+          ...(payload.reason !== undefined ? { reason: payload.reason } : {}),
+          force: payload.force === true,
+        })
+        return sendJson(res, 200, { ok: true, data })
+      }
+      case 'deepAnalysis.get': {
+        if (typeof payload?.personId !== 'string' || payload.personId.length === 0 || typeof payload?.analysisId !== 'string' || payload.analysisId.length === 0) {
+          throw Object.assign(new Error('缺少参数'), { statusCode: 400 })
+        }
+        const manager = requireDeepAnalysis()
+        return sendJson(res, 200, { ok: true, data: await manager.get(payload.personId, payload.analysisId) })
+      }
+      case 'deepAnalysis.cancel': {
+        if (typeof payload?.personId !== 'string' || payload.personId.length === 0 || typeof payload?.analysisId !== 'string' || payload.analysisId.length === 0) {
+          throw Object.assign(new Error('缺少参数'), { statusCode: 400 })
+        }
+        const manager = requireDeepAnalysis()
+        return sendJson(res, 200, { ok: true, data: await manager.cancel(payload.personId, payload.analysisId) })
+      }
+      case 'deepAnalysis.delete': {
+        if (typeof payload?.personId !== 'string' || payload.personId.length === 0 || typeof payload?.analysisId !== 'string' || payload.analysisId.length === 0) {
+          throw Object.assign(new Error('缺少参数'), { statusCode: 400 })
+        }
+        const manager = requireDeepAnalysis()
+        return sendJson(res, 200, { ok: true, data: await manager.delete(payload.personId, payload.analysisId) })
       }
       default:
         throw Object.assign(new Error(`未知操作：${String(action)}`), { statusCode: 400 })

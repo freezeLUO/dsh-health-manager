@@ -12,6 +12,7 @@ import { HealthStore } from './host/store.js'
 import { HealthAdvisor } from './host/llm.js'
 import { HealthMemory } from './host/memory.js'
 import { HealthInference } from './host/inference.js'
+import { HealthDeepAnalysis } from './host/deep-analysis.js'
 import { createApiHandler } from './host/api.js'
 import { registerHealthTools } from './host/tools.js'
 import { registerHealthMemoryTools } from './host/memory-tools.js'
@@ -42,6 +43,16 @@ export function apply(ctx, config) {
   })
   const memory = new HealthMemory({ store })
   const inference = new HealthInference({ store, memory, advisor, config: () => settings })
+  // Deep analysis (Agent mode) is user-triggered only: no record/memory hook
+  // starts it, and it keeps its own storage under each person's folder.
+  const deepAnalysis = new HealthDeepAnalysis({
+    store,
+    memory,
+    inference,
+    advisor,
+    config: () => settings,
+    getAgents: () => ctx.get('agents'),
+  })
   // The data root is created lazily; opening the panel or adding a member also
   // creates it, so a failure here is not fatal for tool-only use.
   void store.init().catch(() => {})
@@ -54,6 +65,7 @@ export function apply(ctx, config) {
       config: () => settings,
       memory,
       inference,
+      deepAnalysis,
       getSpeech: () => ctx.get('speechController'),
       getAttachments: () => ctx.get('attachments'),
     })
@@ -74,5 +86,8 @@ export function apply(ctx, config) {
       }
     }, 'health-manager: tools')
   }
-  ctx.effect(() => () => { inference.dispose?.() }, 'health-manager: inference')
+  ctx.effect(() => () => {
+    inference.dispose?.()
+    return deepAnalysis.dispose?.()
+  }, 'health-manager: inference')
 }
