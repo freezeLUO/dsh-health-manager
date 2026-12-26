@@ -7,3 +7,7 @@ Thumbs.db
 desktop.ini
 .hm-*
 health-data/
+
+# Local packaging / release artifacts (tarballs are uploaded to GitHub Releases, not tracked)
+dist/
+*.tgz
