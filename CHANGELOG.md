@@ -1,0 +1,57 @@
+# 更新日志
+
+本项目的显著变更记录在此。每个版本的完整发布说明、安装包与校验值见 [GitHub Releases](https://github.com/freezeLUO/dsh-health-manager/releases)；版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
+
+## [0.5.0] — 2026-12-26
+
+深度分析：放宽安全预算，低优先级后台慢跑。
+
+- 默认预算由 6 步 / 10 次只读检索 / 120 秒调整为 **30 步 / 80 次只读检索 / 30 分钟**；单次工具输出 8000 字符、累计 160000 字符；`maxOutputTokens` 保持 24000、`reasoningEffort` 保持 `low`。
+- 新增后台低优先级策略：后续步骤间默认停顿 1.2 秒；若 `ctx.agents.list()` 显示其它前台 Agent 正在运行，则让行等待前台空闲，每步最多等待 30 秒；首步立即开始，停止/取消/超时仍能及时响应。
+- 运行页显示「已用时间 / 上限 30 分钟」「模型步数 / 30 步」「只读检索 / 80 次」与后台运行说明；确认框更新预计耗时（约 1–15 分钟）与安全上限。
+- 新增步骤停顿、前台让行、让行中取消等测试；在真实 DSH `0.3.0-rc.5` + 真实模型完成场景 A/B 与 Web 界面联调，详见 [docs/verification.md](docs/verification.md)。
+
+## [0.4.1] — 2026-12-26
+
+新增用户手动触发的「深度分析（Agent 模式）」。
+
+- 独立 DSH side 会话中，通过 5 个快照绑定的只读工具（`deep_overview`、`deep_list_records`、`deep_get_record`、`deep_search_memory`、`deep_trends`）与 `submit_deep_analysis` 交叉核对证据，输出独立保存的风险假设与健康建议。
+- 严格校验结构、长度、诊断式措辞、证据引用与原文匹配；结果保存在每人 `deep-analysis/` 目录，不修改 `health.json`、既有建议、假设或反馈。
+- 新界面：深度分析 tab、确认框、运行进度、结论摘要与风险分层、证据→结论关系图、证据时间线、12 系统关注矩阵、历史分析抽屉与过期/重跑状态。
+- 修正推理模型输出预算：默认 `maxOutputTokens` 提高到 24000、`reasoningEffort` 默认 `low`。
+
+## [0.3.2] — 2026-12-25
+
+内置 PDFium 全页识别与自动建议修复。
+
+- PDF 渲染改用内置 `@hyzyla/pdfium`（WebAssembly），移除对 Poppler / Ghostscript 的依赖，默认 120 DPI 渲染全部页面。
+- 超过 20 页的 PDF 自动分批识别（相邻批次重叠 1 页）并去重合并；长期记忆中的 PDF 同样分批。
+- 提高报告提取与建议生成输出上限；模型瞬时失败有限重试，修复保存记录后自动建议缺失的问题。
+- 修复 `health_*` 工具输出含 `undefined` 字段被 Host 判为无效 JSON 的问题。
+
+## [0.3.1] — 2026-12-24
+
+合并发布「长期健康记忆」与「潜在健康问题实时推断」。
+
+- 每人独立的长期健康记忆库：文字、文本文件、图片、PDF、录音/音频转写；时间线、关键词/分类/日期检索、编辑与删除、Markdown 导出、原始附件留档。
+- 每次新增记忆、日常记录或体检记录后：先执行本地确定性急症规则筛查，再在后台结合长期记忆生成带证据的风险假设；支持「符合我的情况 / 不太对 / 医生已确认 / 已排除」反馈。
+- 新增长期记忆存储、检索、急症规则、证据校验、后台假设与反馈测试；合入真实安装联调中修复的问题。
+
+## [0.1.1] — 2026-12-24
+
+修复上传体检报告的拖放体验。
+
+- 「上传体检报告」弹窗支持整窗拖入文件，松开后自动开始识别；修复被页面级拖放层或聊天输入框吞掉的问题。
+
+## [0.1.0] — 2026-11-09
+
+首个版本：多成员健康管理。
+
+- 每人一份健康档案、多成员切换、体检报告导入与确认、日常健康记录、基于《长寿管理》框架的 AI 风险与建议、历史与趋势、聊天 `health_*` 工具。
+
+[0.5.0]: https://github.com/freezeLUO/dsh-health-manager/releases/tag/v0.5.0
+[0.4.1]: https://github.com/freezeLUO/dsh-health-manager/releases/tag/v0.4.1
+[0.3.2]: https://github.com/freezeLUO/dsh-health-manager/releases/tag/v0.3.2
+[0.3.1]: https://github.com/freezeLUO/dsh-health-manager/releases/tag/v0.3.1
+[0.1.1]: https://github.com/freezeLUO/dsh-health-manager/releases/tag/v0.1.1
+[0.1.0]: https://github.com/freezeLUO/dsh-health-manager/releases/tag/v0.1.0

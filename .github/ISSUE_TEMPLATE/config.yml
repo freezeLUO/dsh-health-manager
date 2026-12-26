@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 💬 使用问答与讨论（Discussions）
+    url: https://github.com/freezeLUO/dsh-health-manager/discussions
+    about: 使用问题、想法与经验交流。提问前请先阅读 README 与已有讨论；请勿粘贴真实健康数据、报告原文、API Key 或 Token。
+  - name: 🔐 安全漏洞与隐私问题（私下报告）
+    url: https://github.com/freezeLUO/dsh-health-manager/security/advisories/new
+    about: 请勿在公开 Issue 中披露漏洞细节、真实健康数据、报告原文、API Key 或 Token；请通过 GitHub Security Advisories 私下报告。
+  - name: 📖 医疗免责声明与安全边界
+    url: https://github.com/freezeLUO/dsh-health-manager/blob/main/SECURITY.md
+    about: 了解医疗免责声明、数据与隐私说明、支持版本及安全报告范围。急症请立即拨打 120 或前往急诊，不要等待插件输出或 Issue 回复。

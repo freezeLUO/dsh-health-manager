@@ -1,7 +1,7 @@
 {
   "name": "dsh-plugin-health-manager",
   "version": "0.5.0",
-  "description": "DeepSeek Harness plugin: 多成员健康管理（体检报告导入、长期健康记忆、多模态日常记录、基于长寿管理框架的 AI 建议与可能健康问题提示，以及只读 Agent 深度复核）",
+  "description": "DeepSeek Harness 健康管理插件：多成员体检报告识别、长期健康记忆、带证据的风险假设、长寿管理建议与只读 Agent 深度分析。",
   "license": "MIT",
   "author": "yanjie098",
   "private": false,
@@ -16,19 +16,35 @@
   },
   "keywords": [
     "dsh",
+    "dsh-plugin",
+    "deepseek",
     "deepseek-harness",
     "deepseek-harness-plugin",
+    "cordis",
     "health",
+    "health-manager",
     "health-management",
-    "longevity",
-    "long-term-memory",
+    "personal-health",
+    "family-health",
+    "health-records",
     "health-memory",
+    "long-term-memory",
     "health-risk",
+    "medical-report",
+    "longevity",
+    "preventive-health",
     "deep-analysis",
-    "agent",
+    "ai-agent",
+    "llm",
+    "local-first",
+    "privacy",
+    "pdfium",
     "体检",
     "健康管理"
   ],
+  "scripts": {
+    "test": "node test/run-all.mjs"
+  },
   "engines": {
     "node": ">=22",
     "dsh": "^0.3.0-rc.5"
@@ -48,13 +64,12 @@
     "host",
     "cordis.patch.yml",
     "locale/*.json",
-    "docs/plans/long-term-health-memory.md",
-    "docs/plans/deep-analysis-agent.md",
-    "docs/plans/deep-analysis-mockup.html",
-    "docs/plans/deep-analysis-mockup-preview.png",
+    "docs",
     "icon.svg",
     "LICENSE",
-    "README.md"
+    "README.md",
+    "README.en.md",
+    "CHANGELOG.md"
   ],
   "dsh": {
     "bundle": {

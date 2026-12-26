@@ -1,0 +1,118 @@
+name: 功能建议
+description: 提出新功能、体验改进、文档补充或数据/隐私相关的建议
+title: "[Feature] "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## 感谢你的建议
+
+        - 请先搜索现有 Issue 与 [README](https://github.com/freezeLUO/dsh-health-manager#readme)，确认建议尚未被提出或已实现。
+        - **不要粘贴真实健康数据、报告原文/附件、真实成员信息、API Key 或 Token**；示例请使用合成成员和合成数据。
+        - 本插件是健康管理辅助工具，不是医疗器械；**医疗安全问题请勿通过公开 Issue 报告**，请按 [SECURITY.md](https://github.com/freezeLUO/dsh-health-manager/blob/main/SECURITY.md) 私下联系维护者。
+        - 建议会由维护者根据价值、范围与维护成本评估，不保证一定实现或给出时间表；提交即表示你理解这一点。当前尚未实现的能力（例如 README「扩展：可穿戴 / 外部数据接口」中提到的内容）欢迎提出具体需求。
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: 提交前确认
+      description: 请逐项确认后再提交。
+      options:
+        - label: 我已搜索现有 Issue 和 README，确认这不是重复建议。
+          required: true
+        - label: 我确认本 Issue 不包含任何真实健康数据、报告原文/附件、真实成员信息、API Key、Token 或带个人信息的截图；示例仅使用合成数据。
+          required: true
+        - label: 我理解该建议不保证被采纳或实现，且涉及医疗安全的问题不会通过公开 Issue 报告。
+          required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 问题背景与使用场景
+      description: 你遇到了什么不便或缺口？谁会用到它？请尽量描述当前行为和期望改进的原因，而不是只给结论。
+      placeholder: 例如：记录术后用药时，我需要按时间查看每次调整剂量的变化；目前只能逐条翻看记忆时间线……
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案
+      description: 描述你希望的行为、交互或配置方式；可附界面草图、伪代码或配置示例，但请勿包含真实数据或密钥。
+      placeholder: 例如：在成员页增加「用药变化」视图，按药物聚合记忆中的剂量与日期，并支持导出 Markdown。
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 替代方案
+      description: 可选。目前如何绕过？考虑过哪些其他实现或产品设计？为何不够理想？
+      placeholder: 例如：目前可导出 Markdown 后手工整理；也考虑过在现有时间线中加筛选，但难以看出剂量变化趋势。
+    validations:
+      required: false
+
+  - type: dropdown
+    id: scope
+    attributes:
+      label: 涉及的功能范围
+      description: 可多选；不确定时选择最接近的项。
+      multiple: true
+      options:
+        - 体检报告上传与指标识别
+        - 健康记录、建议与长寿管理框架
+        - 长期记忆（文字 / 文件 / 语音）
+        - 风险假设与急症规则
+        - 深度分析（Agent 模式）
+        - 聊天工具（health_*）
+        - 界面、交互与可访问性
+        - 数据导入 / 导出 / 可穿戴接口
+        - 文档、安装与开发者体验
+        - 其他
+    validations:
+      required: true
+
+  - type: dropdown
+    id: data_privacy_impact
+    attributes:
+      label: 是否涉及数据或隐私影响
+      description: 请评估该建议是否需要新增本地数据、读取新的数据来源，或把更多内容发送给模型 / 语音等外部服务。
+      options:
+        - 不涉及健康数据、隐私或外部调用
+        - 仅涉及本地数据（存储格式、导入导出、界面展示等）
+        - 可能涉及向模型 / 语音等外部服务发送数据
+        - 涉及权限、成员隔离或只读 Agent 安全边界
+        - 不确定
+    validations:
+      required: true
+
+  - type: textarea
+    id: data_privacy_details
+    attributes:
+      label: 数据与隐私影响说明
+      description: 可选但建议填写，尤其是选择「可能涉及向模型 / 语音等外部服务发送数据」或「涉及权限、成员隔离或安全边界」时。请说明新增哪些数据、存放在哪里、何时外发、如何保障成员隔离与删除清理。
+      placeholder: 例如：仅读取本地 memory/events.jsonl，不新增外发；导出文件默认写入成员目录的 exports/，删除成员时一并清理。
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息与实现思路
+      description: 可选。相关文档、DSH 能力限制、类似项目、验收标准或你愿意参与的部分。
+      placeholder: 例如：可参考 DSH 的某个服务；优先支持桌面 profile；愿意协助测试。
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: 参与意愿
+      description: 可选。维护者会据此协调实现与评审，但不构成必须提交 PR 的承诺。
+      options:
+        - label: 我愿意提交 PR 实现该功能
+          required: false
+        - label: 我愿意协助测试或提供反馈
+          required: false

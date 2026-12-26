@@ -1,0 +1,147 @@
+name: Bug 反馈
+description: 报告插件功能异常、界面问题、安装/加载失败或测试失败
+title: "[Bug] "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## 提交前请先阅读
+
+        - 请先搜索现有 Issue，确认没有重复报告。
+        - **不要粘贴真实健康数据**：成员姓名、体检报告原文或附件、化验指标、用药/症状记录、语音、带个人信息的截图都不应出现在公开 Issue 中。请新建临时成员，用**合成数据**复现问题。
+        - **不要粘贴 API Key、Token、Cookie、密码或带敏感字段的配置**；日志和截图请先脱敏，并移除本机路径中的用户名。
+        - **医疗安全问题请勿通过公开 Issue 报告**，包括真实的健康/用药/急救问题，以及可能漏报急症、误导紧急度等安全缺陷。请按 [SECURITY.md](https://github.com/freezeLUO/dsh-health-manager/blob/main/SECURITY.md) 私下联系维护者。
+        - 本插件是健康管理辅助工具，**不是医疗器械，不能替代医生诊断**。如出现胸痛、呼吸困难、意识改变等急症，请立即联系急救（中国大陆 **120**）或前往急诊，不要等待 Issue 回复。
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: 提交前确认
+      description: 请逐项确认后再提交。
+      options:
+        - label: 我已搜索现有 Issue，确认这不是重复报告。
+          required: true
+        - label: 我确认本 Issue 不包含任何真实健康数据、报告原文/附件、真实成员信息、API Key、Token 或带个人信息的截图；复现仅使用合成数据。
+          required: true
+        - label: 我确认涉及医疗安全的问题不会通过公开 Issue 报告，并已阅读上方关于医疗免责声明与 SECURITY.md 的提示。
+          required: true
+
+  - type: input
+    id: dsh-version
+    attributes:
+      label: DSH 版本
+      description: DeepSeek Harness 的版本号，可在 DSH 的版本信息或安装记录中查看。
+      placeholder: 例如 0.3.0-rc.5
+    validations:
+      required: true
+
+  - type: input
+    id: plugin-version
+    attributes:
+      label: 插件版本
+      description: 见 package.json 的 version、插件管理页或对应的提交/发布标签。
+      placeholder: 例如 0.5.0
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: 操作系统与运行环境
+      description: 操作系统及版本、DSH 运行形态（桌面版 / Web / headless 等）与浏览器；如与问题相关，请注明 CPU 架构或使用的 profile。
+      placeholder: 例如 Windows 11 23H2 + DSH 桌面版（desktop profile）+ Edge
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install-method
+    attributes:
+      label: 安装方式
+      description: 插件是如何安装或加载的？
+      options:
+        - GitHub 安装（git+ssh / git+https 地址）
+        - GitHub 安装（github: 简写）
+        - 从本地目录安装
+        - 从 tarball / 发布包安装（例如通过 Web UI 插件管理面板）
+        - 其他（请在「补充信息」中说明）
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 问题涉及的模块
+      description: 选择最接近的一项；不确定时选「不确定」。
+      options:
+        - 成员与体检记录 / 健康建议
+        - 长期记忆（文字、文件、语音）
+        - 风险假设与急症规则
+        - 深度分析（Agent 模式）
+        - 聊天工具（health_*）
+        - 界面 / 客户端
+        - 安装、加载或配置
+        - 测试
+        - 不确定
+        - 其他（请在「补充信息」中说明）
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 请使用合成成员和合成数据，按顺序写出最小复现步骤。
+      placeholder: |
+        1. 准备临时 profile / 临时 dataDir，安装并启用插件
+        2. 新建合成成员「测试成员」
+        3. 执行……
+        4. 观察到……
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+      description: 你认为应该发生什么？可引用 README 或文档中的预期行为。
+      placeholder: 例如：确认保存后应写入一条体检记录，并显示该次健康建议。
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      description: 实际发生了什么？如有错误提示，请粘贴脱敏后的文字。
+      placeholder: 例如：点击确认后界面提示……，health.json 中没有新增记录。
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志（脱敏后）
+      description: 可选。粘贴 DSH 终端或浏览器控制台的错误输出、测试失败摘要或错误堆栈；请先移除真实健康数据、姓名、报告内容、API Key、Token、Cookie、本机用户名路径等敏感信息，只保留与问题相关的关键行。
+      placeholder: |
+        （粘贴脱敏后的日志；没有可留空）
+
+        提示：使用合成数据可以稳定复现时，请不要粘贴真实数据下的日志。
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息
+      description: 可选。可说明是否稳定复现、是否仅在真实 DSH / 模型 / 语音环境中出现、相关配置项（不要粘贴密钥）、已尝试的排查等。
+      placeholder: 例如：使用临时 dataDir 时必现；关闭 memory.inference 后仍复现；重启 DSH 后依旧。
+    validations:
+      required: false
+
+  - type: markdown
+    attributes:
+      value: |
+        ---
+        提交后请继续留意回复。后续在评论区补充信息时，同样请勿粘贴真实健康数据、报告原文/附件、API Key、Token 或带个人信息的截图。紧急医疗情况请立即拨打 120 或前往急诊。
