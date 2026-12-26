@@ -24,13 +24,15 @@ export const DEEP_ANALYSIS_DEFAULTS = Object.freeze({
   enabled: true,
   provider: '',
   model: '',
-  maxSteps: 6,
-  maxToolCalls: 10,
-  timeLimitMs: 120000,
-  softWarnMs: 90000,
+  // Generous safety ceilings for long background reviews. The model is told
+  // these are ceilings, not targets: most reviews should submit far earlier.
+  maxSteps: 30,
+  maxToolCalls: 80,
+  timeLimitMs: 1800000,
+  softWarnMs: 1500000,
   toolTimeoutMs: 15000,
-  maxToolOutputChars: 6000,
-  maxToolOutputCharsTotal: 40000,
+  maxToolOutputChars: 8000,
+  maxToolOutputCharsTotal: 160000,
   // Deep analysis submits a large structured tool call, and reasoning-capable
   // models also spend output tokens on internal reasoning before that call.
   maxOutputTokens: 24000,
@@ -38,6 +40,12 @@ export const DEEP_ANALYSIS_DEFAULTS = Object.freeze({
   // opencode-go/deepseek-v4.1-flash whose default thinking can exhaust the
   // output budget before a tool call is emitted. '' follows the adapter default.
   reasoningEffort: 'low',
+  // Background etiquette: pause briefly between model steps, and let busy
+  // foreground DSH agents finish before each subsequent step when possible.
+  stepPacingMs: 1200,
+  cooperateWithForeground: true,
+  foregroundYieldMaxMs: 30000,
+  foregroundQuietMs: 1500,
   maxRetained: 10,
   maxConcurrentRuns: 2,
 })
@@ -47,6 +55,8 @@ export const DEEP_PROMPT_SECTION = 'health-manager:deep-analysis'
 /** Source kind carried by the initial UserMessage. */
 export const DEEP_MESSAGE_SOURCE = 'health-manager-deep'
 const PERSIST_THROTTLE_MS = 400
+/** Slice for cancellable background waits so user stop/timeout is prompt. */
+const BACKGROUND_WAIT_SLICE_MS = 200
 const ALLOWED_TOOL_NAMES = new Set(DEEP_TOOL_NAMES)
 
 /** Build an Error carrying an HTTP status code for the API envelope. */
@@ -78,9 +88,9 @@ export function resolveDeepConfig(settings) {
   const raw = settings !== null && typeof settings === 'object' && settings.deepAnalysis !== null && typeof settings.deepAnalysis === 'object'
     ? settings.deepAnalysis
     : {}
-  const timeLimitMs = intInRange(raw.timeLimitMs, 30000, 300000, DEEP_ANALYSIS_DEFAULTS.timeLimitMs)
+  const timeLimitMs = intInRange(raw.timeLimitMs, 30000, 3600000, DEEP_ANALYSIS_DEFAULTS.timeLimitMs)
   const maxToolOutputChars = intInRange(raw.maxToolOutputChars, 1000, 12000, DEEP_ANALYSIS_DEFAULTS.maxToolOutputChars)
-  let maxToolOutputCharsTotal = intInRange(raw.maxToolOutputCharsTotal, 4000, 60000, DEEP_ANALYSIS_DEFAULTS.maxToolOutputCharsTotal)
+  let maxToolOutputCharsTotal = intInRange(raw.maxToolOutputCharsTotal, 4000, 500000, DEEP_ANALYSIS_DEFAULTS.maxToolOutputCharsTotal)
   if (maxToolOutputCharsTotal < maxToolOutputChars) maxToolOutputCharsTotal = maxToolOutputChars
   const softWarnFallback = Math.min(DEEP_ANALYSIS_DEFAULTS.softWarnMs, timeLimitMs)
   let softWarnMs = intInRange(raw.softWarnMs, 1000, timeLimitMs, softWarnFallback)
@@ -89,8 +99,8 @@ export function resolveDeepConfig(settings) {
     enabled: raw.enabled !== false,
     provider: typeof raw.provider === 'string' ? raw.provider.trim() : '',
     model: typeof raw.model === 'string' ? raw.model.trim() : '',
-    maxSteps: intInRange(raw.maxSteps, 2, 10, DEEP_ANALYSIS_DEFAULTS.maxSteps),
-    maxToolCalls: intInRange(raw.maxToolCalls, 1, 20, DEEP_ANALYSIS_DEFAULTS.maxToolCalls),
+    maxSteps: intInRange(raw.maxSteps, 2, 60, DEEP_ANALYSIS_DEFAULTS.maxSteps),
+    maxToolCalls: intInRange(raw.maxToolCalls, 1, 200, DEEP_ANALYSIS_DEFAULTS.maxToolCalls),
     timeLimitMs,
     softWarnMs,
     toolTimeoutMs: intInRange(raw.toolTimeoutMs, 1000, 60000, DEEP_ANALYSIS_DEFAULTS.toolTimeoutMs),
@@ -98,6 +108,10 @@ export function resolveDeepConfig(settings) {
     maxToolOutputCharsTotal,
     maxOutputTokens: intInRange(raw.maxOutputTokens, 1000, 64000, DEEP_ANALYSIS_DEFAULTS.maxOutputTokens),
     reasoningEffort: normalizeReasoningEffort(raw.reasoningEffort),
+    stepPacingMs: intInRange(raw.stepPacingMs, 0, 10000, DEEP_ANALYSIS_DEFAULTS.stepPacingMs),
+    cooperateWithForeground: raw.cooperateWithForeground !== false,
+    foregroundYieldMaxMs: intInRange(raw.foregroundYieldMaxMs, 0, 300000, DEEP_ANALYSIS_DEFAULTS.foregroundYieldMaxMs),
+    foregroundQuietMs: intInRange(raw.foregroundQuietMs, 0, 30000, DEEP_ANALYSIS_DEFAULTS.foregroundQuietMs),
     maxRetained: intInRange(raw.maxRetained, 1, 50, DEEP_ANALYSIS_DEFAULTS.maxRetained),
     maxConcurrentRuns: intInRange(raw.maxConcurrentRuns, 1, 8, DEEP_ANALYSIS_DEFAULTS.maxConcurrentRuns),
   }
@@ -918,7 +932,88 @@ export class HealthDeepAnalysis {
     } catch {}
   }
 
-  /** Enforce step budget + stop-after-submit in `agent/pre-step`. */
+  /** Whether this run has been stopped, timed out, cancelled, or unloaded. */
+  runStopped(run) {
+    return Boolean(run.terminal || run.stopRequested || run.userCancelled || run.timedOut || this.disposed)
+  }
+
+  /**
+   * Cancellable background wait. Uses the injected timer and works in short
+   * slices so a user stop, timeout or unload is observed promptly.
+   * @returns {Promise<boolean>} false when the run stopped while waiting
+   */
+  async waitRun(run, ms) {
+    let remaining = Math.max(0, Number(ms) || 0)
+    while (remaining > 0) {
+      if (this.runStopped(run)) return false
+      const slice = Math.min(remaining, BACKGROUND_WAIT_SLICE_MS)
+      await new Promise((resolve) => { this.setTimeout(resolve, slice) })
+      remaining -= slice
+    }
+    return !this.runStopped(run)
+  }
+
+  /**
+   * True when any live DSH Agent other than this run / other deep runs is busy.
+   * Busy foreground chats (including subagents and side sessions) make the deep
+   * Agent yield between steps so it does not compete with active user work.
+   * @param {unknown} list snapshot returned by `ctx.agents.list()`
+   */
+  hasForegroundActivity(list, run) {
+    if (!Array.isArray(list)) return false
+    const deepSessions = new Set()
+    if (typeof run.sessionId === 'string') deepSessions.add(run.sessionId)
+    for (const active of this.activeRuns.values()) {
+      if (active !== null && typeof active === 'object' && typeof active.sessionId === 'string') deepSessions.add(active.sessionId)
+    }
+    for (const agent of list) {
+      if (agent === null || typeof agent !== 'object' || agent.status !== 'running') continue
+      if (agent === run.handle?.agent) continue
+      const id = typeof agent.id === 'string' ? agent.id : ''
+      if (id.length > 0 && (deepSessions.has(id) || id.startsWith('deep_'))) continue
+      return true
+    }
+    return false
+  }
+
+  /**
+   * Cooperative background scheduling: if another live agent is running when
+   * the deep Agent is about to start its next model step, wait for a quiet
+   * window (up to `foregroundYieldMaxMs` per step). When nothing else is busy,
+   * return immediately; when the registry is unavailable (tests), skip.
+   */
+  async waitForForegroundQuiet(run) {
+    const cfg = run.cfg
+    if (!cfg.cooperateWithForeground || !(cfg.foregroundYieldMaxMs > 0)) return
+    let agents
+    try { agents = this.getAgents() } catch { return }
+    if (agents === undefined || agents === null || typeof agents.list !== 'function') return
+    const started = this.nowMs()
+    let quietSince = null
+    let sawBusy = false
+    while (!this.runStopped(run)) {
+      let list
+      try { list = agents.list() } catch { return }
+      const busy = this.hasForegroundActivity(list, run)
+      const now = this.nowMs()
+      if (busy) {
+        sawBusy = true
+        quietSince = null
+      } else if (!sawBusy) {
+        return
+      } else {
+        if (quietSince === null) quietSince = now
+        if (now - quietSince >= cfg.foregroundQuietMs) return
+      }
+      const elapsed = now - started
+      if (elapsed >= cfg.foregroundYieldMaxMs) return
+      let sleepMs = Math.min(350, cfg.foregroundYieldMaxMs - elapsed)
+      if (quietSince !== null) sleepMs = Math.min(sleepMs, Math.max(1, cfg.foregroundQuietMs - (now - quietSince)))
+      await this.waitRun(run, Math.max(1, sleepMs))
+    }
+  }
+
+  /** Enforce step budget, background pacing + stop-after-submit in `agent/pre-step`. */
   async handlePreStep(run, payload, next) {
     if (run.terminal || run.stopRequested || run.userCancelled) return { kind: 'reject' }
     if (run.state.submitted) {
@@ -933,6 +1028,18 @@ export class HealthDeepAnalysis {
       run.stopRequested = true
       this.cancelAgent(run, { kind: 'hook', reason: 'deep-step-limit' }, payload?.agent)
       return { kind: 'reject' }
+    }
+    // Background etiquette between steps: a short pause plus yielding to busy
+    // foreground agents. The first step starts immediately after the user's
+    // confirmation; later steps are low priority. All waiting stays within the
+    // wall-clock budget and is interrupted by stop/cancel/timeout/unload.
+    if (step > 1) {
+      if (run.cfg.stepPacingMs > 0) {
+        const paced = await this.waitRun(run, run.cfg.stepPacingMs)
+        if (!paced || this.runStopped(run)) return { kind: 'reject' }
+      }
+      await this.waitForForegroundQuiet(run)
+      if (this.runStopped(run)) return { kind: 'reject' }
     }
     this.beginStep(run, step)
     return await next()
@@ -1095,7 +1202,7 @@ export class HealthDeepAnalysis {
         result: null,
         error: {
           code: 'DEEP_TIMEOUT',
-          message: `本次分析超过 ${Math.round(run.cfg.timeLimitMs / 1000)} 秒上限已停止，未生成有效结论。已有记录与快速建议不受影响，可重试或更换更快的模型。`,
+          message: `本次分析超过 ${run.cfg.timeLimitMs % 60000 === 0 ? `${run.cfg.timeLimitMs / 60000} 分钟` : `${Math.round(run.cfg.timeLimitMs / 1000)} 秒`}上限已停止，未生成有效结论。已有记录与快速建议不受影响，可重试或更换更快的模型。`,
         },
       }
     }

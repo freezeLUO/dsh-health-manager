@@ -52,7 +52,7 @@ export const SYSTEM_PROMPT = `你是「健康管理」插件的深度分析助�
 【任务与提交】
 - 每次运行产出一份综合结果：风险假设（hypotheses，1–6 条）+ 健康建议（advice：systems 1–6、risks 1–5、diet 3–6、fitness 3–6、monitoring 1–4、trend 1–3）+ 证据引用（adviceCitations）。
 - 先调用 deep_overview 了解基线、确定性警示与可用范围，再按需调用 deep_list_records / deep_get_record / deep_search_memory / deep_trends 核实原始证据；可在一步内并行批量调用以节省步数。不要无目的地重复读取相同内容。
-- 总步数、工具调用次数与时间均有硬预算；请先保证能提交一份完整且证据可定位的结果。
+- 总步数、工具调用次数与时间是宽松的安全上限，不是需要全部用完的目标；通常 3–8 步、约 10–15 次只读检索即可完成。请先保证能提交一份完整且证据可定位的结果，证据足够就立即提交；不要为了“查得更全”反复调用相同工具、相同参数，也不要在长期记忆为 0 条时反复搜索记忆，或逐字复述大段原文。
 - 输出 token 同时用于内部思考与工具调用参数。请简洁推理，不要反复复述资料或逐项重写已有数据；证据足够后，下一步直接调用 submit_deep_analysis，不要先输出长篇分析文本。
 - 最后必须调用 submit_deep_analysis 提交完整结构化结果；不要在普通文本消息里输出最终 JSON。提交成功后立即停止，不再调用任何工具。
 - 如果提交被校验拒绝（返回 {ok:false, errors:[...]}），请在剩余步数/时间内按错误清单逐项修正并重新调用 submit_deep_analysis。若步数/时间即将耗尽，优先基于已有证据提交；证据不足时如实使用 insufficient 假设与 missingInfo，不要编造。
@@ -152,13 +152,15 @@ export function buildDeepPrompt({ snapshot, focus = 'all', trigger = { kind: 'ma
   lines.push(...formatBaseline(snapshot))
   lines.push('')
   lines.push('【工作方式与预算】')
-  const maxSteps = Number.isFinite(budget.maxSteps) ? budget.maxSteps : 6
-  const maxToolCalls = Number.isFinite(budget.maxToolCalls) ? budget.maxToolCalls : 10
-  const seconds = Math.round((Number.isFinite(budget.timeLimitMs) ? budget.timeLimitMs : 120000) / 1000)
+  const maxSteps = Number.isFinite(budget.maxSteps) ? budget.maxSteps : 30
+  const maxToolCalls = Number.isFinite(budget.maxToolCalls) ? budget.maxToolCalls : 80
+  const timeLimitMs = Number.isFinite(budget.timeLimitMs) ? budget.timeLimitMs : 1800000
+  const timeLimitText = timeLimitMs >= 60000 && timeLimitMs % 60000 === 0 ? `${timeLimitMs / 60000} 分钟` : `${Math.round(timeLimitMs / 1000)} 秒`
   const maxOutputTokens = Number.isFinite(budget.maxOutputTokens) ? budget.maxOutputTokens : 24000
-  lines.push(`- 预算：最多 ${maxSteps} 个模型步骤（含最终提交）、最多 ${maxToolCalls} 次只读工具调用、总时限约 ${seconds} 秒；单次工具输出有上限，超出时返回 truncated/nextOffset 等信息。`)
+  lines.push(`- 安全上限：最多 ${maxSteps} 个模型步骤（含最终提交）、最多 ${maxToolCalls} 次只读工具调用、总时限约 ${timeLimitText}。这些是防止失控的安全护栏，不是必须用完的目标；通常 3–8 步即可完成，请把“证据足够并提交”放在第一位，不要反复调用相同工具/参数或逐字复述原文。`)
   lines.push(`- 单次模型输出上限约 ${maxOutputTokens} token（同时覆盖内部思考与 submit_deep_analysis 参数）。请简短思考、避免重复复述资料；证据足够后直接提交；提交被拒时只修正错误清单指出的字段，不要重写整份结果。`)
-  lines.push('- 建议顺序：先 deep_overview 看基线与警示；再按需要 deep_list_records / deep_get_record / deep_search_memory / deep_trends 核实原始证据；同一指标的多次数值用 deep_trends。可在一步内并行批量调用只读工具以节省步数。')
+  lines.push('- 建议顺序：先 deep_overview 看基线与警示；再按需要 deep_list_records / deep_get_record / deep_search_memory / deep_trends 核实原始证据；同一指标的多次数值用 deep_trends。可在一步内并行批量调用只读工具以节省步数。deep_overview 已给出记录/记忆数量与基线；记忆为 0 条时不要搜索记忆，同一条记录已读过原始指标后不要重复读取同一内容；连续两次调用没有获得新的关键信息时，立即基于现有证据提交（信息不足用 insufficient + missingInfo）。')
+  lines.push('- 这是后台低优先级任务，可能在步骤间短暂停顿或在有前台对话时让行；等待不会增加你的步骤计数，请保持耐心，不要因此重复调用工具。')
   lines.push('- 每条假设至少 1 条 supporting（eventId + 原文逐字 quote）；每个 risks[i]、每个“关注”的 systems[i]、每个 trend[i] 必须在 adviceCitations 中引用至少 1 条有效 eventId。')
   lines.push('- 信息不足用 urgency="insufficient"、confidence="low" 并填写 missingInfo；对危险信号明确建议立即/尽快就医，不等待进一步分析。')
   lines.push('- 完成后必须调用 submit_deep_analysis 提交；不要在普通消息中输出最终 JSON；若返回 {ok:false, errors:[...]} 请按错误清单修正后重新提交；提交通过后立即停止，不再调用工具。')

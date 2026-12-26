@@ -68,7 +68,9 @@ function makeManager(fixture, { behaviorFor, config = {}, clock, inference, advi
     memory: fixture.memory,
     inference: inferenceStub,
     advisor: advisorStub,
-    config: () => ({ deepAnalysis: { enabled: true, ...config } }),
+    // Pacing defaults to 0 in the scripted suite so fake agents run instantly;
+    // dedicated cases below enable pacing/yield with fake timers or tiny waits.
+    config: () => ({ deepAnalysis: { enabled: true, stepPacingMs: 0, ...config } }),
     getAgents: getAgents !== undefined ? getAgents : () => agentsStub,
     ...(clock !== undefined ? { now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout } : {}),
   })
@@ -131,7 +133,7 @@ async function testSuccessLifecycle() {
       const id = started.analysis.id
       check('start returns quickly with running analysis and started=true', started.started === true && started.analysis.status === 'running' && /^d_[0-9a-z]{10}$/.test(id), JSON.stringify(started.analysis).slice(0, 200))
       check('running view carries contract fields', started.analysis.personId === fixture.person.id && eq(started.analysis.target, { kind: 'person' }) && started.analysis.focus === 'all' && eq(started.analysis.trigger, { kind: 'manual' }) && started.analysis.stale === false && started.analysis.result === null && started.analysis.error === null)
-      check('running view carries route/session/evidence/budget/progress', eq(started.analysis.model, { provider: 'deepseek', model: 'deepseek-v4.1-flash' }) && started.analysis.sessionId === `deep_${id.slice(2)}` && started.analysis.promptVersion === 1 && started.analysis.evidence.hash === snapshot.hash && started.analysis.evidence.recordCount === 3 && started.analysis.evidence.eventCount === 3 && started.analysis.evidence.sources.length === 6 && eq(started.analysis.budget, { maxSteps: 6, maxToolCalls: 10, timeLimitMs: 120000, maxOutputTokens: 24000 }) && started.analysis.progress.steps === 0 && started.analysis.progress.toolCalls === 0 && started.analysis.progress.maxSteps === 6 && started.analysis.progress.maxToolCalls === 10 && started.analysis.progress.timeLimitMs === 120000 && started.analysis.progress.softWarnMs === 90000, JSON.stringify(started.analysis.progress))
+      check('running view carries route/session/evidence/budget/progress', eq(started.analysis.model, { provider: 'deepseek', model: 'deepseek-v4.1-flash' }) && started.analysis.sessionId === `deep_${id.slice(2)}` && started.analysis.promptVersion === 1 && started.analysis.evidence.hash === snapshot.hash && started.analysis.evidence.recordCount === 3 && started.analysis.evidence.eventCount === 3 && started.analysis.evidence.sources.length === 6 && eq(started.analysis.budget, { maxSteps: 30, maxToolCalls: 80, timeLimitMs: 1800000, maxOutputTokens: 24000 }) && started.analysis.progress.steps === 0 && started.analysis.progress.toolCalls === 0 && started.analysis.progress.maxSteps === 30 && started.analysis.progress.maxToolCalls === 80 && started.analysis.progress.timeLimitMs === 1800000 && started.analysis.progress.softWarnMs === 1500000, JSON.stringify(started.analysis.progress))
       check('trace starts with the snapshot entry', started.analysis.trace.length === 1 && started.analysis.trace[0].type === 'snapshot' && started.analysis.trace[0].summary === '记录 3 条 · 记忆 3 条' && DATE_TIME.test(started.analysis.trace[0].at))
 
       // Active view after step 1 pre-step (waiting on model/tool gate).
@@ -181,7 +183,7 @@ async function testSuccessLifecycle() {
       check('system prompt section registered exclusively with SYSTEM_PROMPT', record.sections.length === 1 && record.sections[0].name === DEEP_PROMPT_SECTION && record.sections[0].order === 0 && record.sections[0].interpolate === false && record.sections[0].complete === true && record.sections[0].text === SYSTEM_PROMPT && SYSTEM_PROMPT.includes('长寿管理') && SYSTEM_PROMPT.includes('不确诊'))
       const message = record.messages[0]
       check('followup receives a full UserMessage with source kind', record.messages.length === 1 && /^[0-9a-f-]{36}$/.test(message.id) && message.role === 'user' && eq(message.content?.[0]?.type, 'text') && eq(message.source, { kind: DEEP_MESSAGE_SOURCE }) && DEEP_MESSAGE_SOURCE === 'health-manager-deep')
-      check('initial prompt carries scope, baseline and budget but no real name', message.content[0].text.includes('目标：基于成员当前全部健康记录与长期记忆') && message.content[0].text.includes('快速通道基线') && message.content[0].text.includes('最多 6 个模型步骤') && message.content[0].text.includes('成员') && !message.content[0].text.includes('王小明') && !message.content[0].text.includes('submit_deep_analysis 的参数就是最终结构化结果'))
+      check('initial prompt carries scope, baseline and generous budget but no real name', message.content[0].text.includes('目标：基于成员当前全部健康记录与长期记忆') && message.content[0].text.includes('快速通道基线') && message.content[0].text.includes('最多 30 个模型步骤') && message.content[0].text.includes('不是必须用完的目标') && message.content[0].text.includes('后台低优先级任务') && message.content[0].text.includes('成员') && !message.content[0].text.includes('王小明') && !message.content[0].text.includes('submit_deep_analysis 的参数就是最终结构化结果'))
       check('submit stops the loop through pre-step rejection + hook cancel', eq(record.cancelCauses, [{ kind: 'hook', reason: 'deep-submitted' }]) && record.disposed === true && record.runnerError === null && manager.activeRuns.size === 0)
       check('model/hypotheses never touch health.json', await readFile(join(fixture.root, fixture.person.id, 'health.json'), 'utf8') === healthBefore)
 
@@ -741,11 +743,15 @@ async function testStaleFlows() {
 async function testConfigAndAvailability() {
   console.log('manager: config bounds / availability / concurrency / setup failures')
   const defaults = resolveDeepConfig({})
-  check('default config matches plan values', eq(defaults, { enabled: true, provider: '', model: '', maxSteps: 6, maxToolCalls: 10, timeLimitMs: 120000, softWarnMs: 90000, toolTimeoutMs: 15000, maxToolOutputChars: 6000, maxToolOutputCharsTotal: 40000, maxOutputTokens: 24000, reasoningEffort: 'low', maxRetained: 10, maxConcurrentRuns: 2 }), JSON.stringify(defaults))
-  const bad = resolveDeepConfig({ deepAnalysis: { enabled: false, maxSteps: 1, maxToolCalls: 999, timeLimitMs: 1000, softWarnMs: 999999, toolTimeoutMs: 1, maxToolOutputChars: 1, maxToolOutputCharsTotal: 1, maxOutputTokens: 1, reasoningEffort: 'bad value!', maxRetained: 0, maxConcurrentRuns: 99, provider: '  p  ', model: '  m  ' } })
-  check('invalid config values fall back to defaults; strings trimmed', bad.enabled === false && bad.provider === 'p' && bad.model === 'm' && bad.maxSteps === 6 && bad.maxToolCalls === 10 && bad.timeLimitMs === 120000 && bad.softWarnMs === 90000 && bad.toolTimeoutMs === 15000 && bad.maxToolOutputChars === 6000 && bad.maxToolOutputCharsTotal === 40000 && bad.maxOutputTokens === 24000 && bad.reasoningEffort === 'low' && bad.maxRetained === 10 && bad.maxConcurrentRuns === 2, JSON.stringify(bad))
-  const custom = resolveDeepConfig({ deepAnalysis: { maxSteps: 8, maxToolCalls: 12, timeLimitMs: 60000, softWarnMs: 45000, toolTimeoutMs: 5000, maxToolOutputChars: 3000, maxToolOutputCharsTotal: 8000, maxOutputTokens: 4000, reasoningEffort: ' high ', maxRetained: 5, maxConcurrentRuns: 3 } })
-  check('valid custom config values are honored', custom.maxSteps === 8 && custom.maxToolCalls === 12 && custom.timeLimitMs === 60000 && custom.softWarnMs === 45000 && custom.toolTimeoutMs === 5000 && custom.maxToolOutputChars === 3000 && custom.maxToolOutputCharsTotal === 8000 && custom.maxOutputTokens === 4000 && custom.reasoningEffort === 'high' && custom.maxRetained === 5 && custom.maxConcurrentRuns === 3, JSON.stringify(custom))
+  check('default config matches plan values', eq(defaults, { enabled: true, provider: '', model: '', maxSteps: 30, maxToolCalls: 80, timeLimitMs: 1800000, softWarnMs: 1500000, toolTimeoutMs: 15000, maxToolOutputChars: 8000, maxToolOutputCharsTotal: 160000, maxOutputTokens: 24000, reasoningEffort: 'low', stepPacingMs: 1200, cooperateWithForeground: true, foregroundYieldMaxMs: 30000, foregroundQuietMs: 1500, maxRetained: 10, maxConcurrentRuns: 2 }), JSON.stringify(defaults))
+  const bad = resolveDeepConfig({ deepAnalysis: { enabled: false, maxSteps: 1, maxToolCalls: 999, timeLimitMs: 1000, softWarnMs: 99999999, toolTimeoutMs: 1, maxToolOutputChars: 1, maxToolOutputCharsTotal: 1, maxOutputTokens: 1, reasoningEffort: 'bad value!', stepPacingMs: -5, foregroundYieldMaxMs: -1, foregroundQuietMs: -1, maxRetained: 0, maxConcurrentRuns: 99, provider: '  p  ', model: '  m  ' } })
+  check('invalid config values fall back to defaults; strings trimmed', bad.enabled === false && bad.provider === 'p' && bad.model === 'm' && bad.maxSteps === 30 && bad.maxToolCalls === 80 && bad.timeLimitMs === 1800000 && bad.softWarnMs === 1500000 && bad.toolTimeoutMs === 15000 && bad.maxToolOutputChars === 8000 && bad.maxToolOutputCharsTotal === 160000 && bad.maxOutputTokens === 24000 && bad.reasoningEffort === 'low' && bad.stepPacingMs === 1200 && bad.cooperateWithForeground === true && bad.foregroundYieldMaxMs === 30000 && bad.foregroundQuietMs === 1500 && bad.maxRetained === 10 && bad.maxConcurrentRuns === 2, JSON.stringify(bad))
+  const custom = resolveDeepConfig({ deepAnalysis: { maxSteps: 8, maxToolCalls: 12, timeLimitMs: 60000, softWarnMs: 45000, toolTimeoutMs: 5000, maxToolOutputChars: 3000, maxToolOutputCharsTotal: 8000, maxOutputTokens: 4000, reasoningEffort: ' high ', stepPacingMs: 2500, cooperateWithForeground: false, foregroundYieldMaxMs: 10000, foregroundQuietMs: 800, maxRetained: 5, maxConcurrentRuns: 3 } })
+  check('valid custom config values are honored', custom.maxSteps === 8 && custom.maxToolCalls === 12 && custom.timeLimitMs === 60000 && custom.softWarnMs === 45000 && custom.toolTimeoutMs === 5000 && custom.maxToolOutputChars === 3000 && custom.maxToolOutputCharsTotal === 8000 && custom.maxOutputTokens === 4000 && custom.reasoningEffort === 'high' && custom.stepPacingMs === 2500 && custom.cooperateWithForeground === false && custom.foregroundYieldMaxMs === 10000 && custom.foregroundQuietMs === 800 && custom.maxRetained === 5 && custom.maxConcurrentRuns === 3, JSON.stringify(custom))
+  const maxed = resolveDeepConfig({ deepAnalysis: { maxSteps: 60, maxToolCalls: 200, timeLimitMs: 3600000, softWarnMs: 3000000, maxToolOutputChars: 12000, maxToolOutputCharsTotal: 500000, stepPacingMs: 10000, foregroundYieldMaxMs: 300000, foregroundQuietMs: 30000 } })
+  check('generous limit boundaries are accepted', maxed.maxSteps === 60 && maxed.maxToolCalls === 200 && maxed.timeLimitMs === 3600000 && maxed.softWarnMs === 3000000 && maxed.maxToolOutputChars === 12000 && maxed.maxToolOutputCharsTotal === 500000 && maxed.stepPacingMs === 10000 && maxed.foregroundYieldMaxMs === 300000 && maxed.foregroundQuietMs === 30000, JSON.stringify(maxed))
+  const over = resolveDeepConfig({ deepAnalysis: { maxSteps: 61, maxToolCalls: 201, timeLimitMs: 3600001, maxToolOutputCharsTotal: 500001, stepPacingMs: 10001, foregroundYieldMaxMs: 300001, foregroundQuietMs: 30001 } })
+  check('over-limit values fall back to defaults', over.maxSteps === 30 && over.maxToolCalls === 80 && over.timeLimitMs === 1800000 && over.maxToolOutputCharsTotal === 160000 && over.stepPacingMs === 1200 && over.foregroundYieldMaxMs === 30000 && over.foregroundQuietMs === 1500, JSON.stringify(over))
   const adapterDefault = resolveDeepConfig({ deepAnalysis: { reasoningEffort: '' } })
   check('empty reasoningEffort follows the adapter default; large output budgets are accepted', adapterDefault.reasoningEffort === '' && resolveDeepConfig({ deepAnalysis: { maxOutputTokens: 64000 } }).maxOutputTokens === 64000 && resolveDeepConfig({ deepAnalysis: { maxOutputTokens: 64001 } }).maxOutputTokens === 24000, JSON.stringify(adapterDefault))
   const clamped = resolveDeepConfig({ deepAnalysis: { timeLimitMs: 30000, softWarnMs: 90000, maxToolOutputChars: 10000, maxToolOutputCharsTotal: 4000 } })
@@ -862,6 +868,171 @@ async function testConfigAndAvailability() {
         const started = await manager.start(fixture.person.id)
         const state = await waitSettled(manager, fixture.person.id)
         check(scenario.name, started.started === true && state.latest?.status === 'error' && state.latest.error?.code === scenario.expectCode && state.latest.error.message.includes(scenario.messagePart) && state.latest.result === null && manager.activeRuns.size === 0 && (agents.created.length === 0 || agents.created.every((record) => record.disposed === true)), JSON.stringify(state.latest?.error))
+      } finally {
+        await manager.dispose()
+      }
+    }
+  } finally {
+    await fixture.cleanup()
+  }
+}
+
+/* ====================================================================== */
+/* Background etiquette: pacing + yielding to busy foreground agents       */
+/* ====================================================================== */
+async function testBackgroundPacingAndYield() {
+  console.log('manager: background pacing / yielding to busy foreground agents')
+  const fixture = await seedDeepFixture()
+  try {
+    const inference = makeInference({ recordOldId: fixture.recordOld.id })
+    const { payload } = await preparePayload(fixture, inference)
+    const submitCall = [{ name: 'submit_deep_analysis', args: payload }]
+    const START = new Date('2026-12-26T12:00:00').getTime()
+    const drive = async (clock, manager, personId, maxMs = 8000) => {
+      for (let elapsed = 0; elapsed < maxMs; elapsed += 50) {
+        await flush(6)
+        if (manager.activeRuns.size === 0) break
+        await clock.advance(50)
+      }
+      await flush(6)
+      return await waitSettled(manager, personId)
+    }
+    const makeScript = (stepTimes, t0) => () => ({
+      step(stepNo) {
+        stepTimes.push(clockNowRef.current() - t0)
+        if (stepNo === 1) return [{ name: 'deep_overview', args: {} }]
+        if (stepNo === 2) return submitCall
+        return []
+      },
+    })
+    const clockNowRef = { current: () => 0 }
+
+    // 1) Pacing only (no agent registry): first step immediate, next waits stepPacingMs.
+    {
+      const clock = createFakeClock(START)
+      clockNowRef.current = clock.nowMs
+      const t0 = clock.nowMs()
+      const stepTimes = []
+      const agents = createFakeAgents(makeScript(stepTimes, t0))
+      const { manager } = makeManager(fixture, { inference, agents, clock, config: { stepPacingMs: 1200 } })
+      try {
+        const started = await manager.start(fixture.person.id, { force: true })
+        check('pacing: run starts; first step is immediate', started.started === true && started.analysis.status === 'running')
+        const state = await drive(clock, manager, fixture.person.id)
+        check('pacing: next model step waits for stepPacingMs', state.latest?.status === 'done' && stepTimes.length === 2 && stepTimes[0] === 0 && stepTimes[1] >= 1200 && stepTimes[1] < 2000, JSON.stringify(stepTimes))
+        check('pacing: final duration includes the pause', state.latest?.durationMs >= 1200, JSON.stringify({ durationMs: state.latest?.durationMs }))
+      } finally {
+        await manager.dispose()
+      }
+    }
+
+    // 2) Foreground agent busy: second step waits; resumes after foreground idle + quiet window.
+    {
+      const clock = createFakeClock(START)
+      clockNowRef.current = clock.nowMs
+      const t0 = clock.nowMs()
+      const stepTimes = []
+      const foregrounds = [{ id: 'foreground-chat-run', status: 'running' }]
+      const agents = createFakeAgents(makeScript(stepTimes, t0))
+      agents.list = () => foregrounds.map((entry) => ({ ...entry }))
+      const { manager } = makeManager(fixture, {
+        inference, agents, clock,
+        config: { stepPacingMs: 0, cooperateWithForeground: true, foregroundYieldMaxMs: 5000, foregroundQuietMs: 300 },
+      })
+      try {
+        await manager.start(fixture.person.id, { force: true })
+        for (let i = 0; i < 10; i += 1) {
+          await clock.advance(100)
+          await flush(6)
+        }
+        const stillWaiting = manager.activeRuns.size > 0 && stepTimes.length === 1
+        foregrounds[0].status = 'idle'
+        const state = await drive(clock, manager, fixture.person.id)
+        check('yield: step 2 waits while a foreground agent is running', stillWaiting && stepTimes.length === 2, JSON.stringify({ stillWaiting, stepTimes }))
+        check('yield: resumes after foreground idle + quiet window and completes', state.latest?.status === 'done' && stepTimes[1] >= 1200 && stepTimes[1] <= 2400, JSON.stringify(stepTimes))
+      } finally {
+        await manager.dispose()
+      }
+    }
+
+    // 3) Foreground never goes idle: bounded wait per step, then run continues.
+    {
+      const clock = createFakeClock(START)
+      clockNowRef.current = clock.nowMs
+      const t0 = clock.nowMs()
+      const stepTimes = []
+      const agents = createFakeAgents(makeScript(stepTimes, t0))
+      agents.list = () => [{ id: 'foreground-chat-busy-forever', status: 'running' }]
+      const { manager } = makeManager(fixture, {
+        inference, agents, clock,
+        config: { stepPacingMs: 0, cooperateWithForeground: true, foregroundYieldMaxMs: 600, foregroundQuietMs: 200 },
+      })
+      try {
+        await manager.start(fixture.person.id, { force: true })
+        const state = await drive(clock, manager, fixture.person.id)
+        check('yield: wait is capped per step by foregroundYieldMaxMs, then run completes', state.latest?.status === 'done' && stepTimes.length === 2 && stepTimes[1] >= 600 && stepTimes[1] < 1200, JSON.stringify(stepTimes))
+      } finally {
+        await manager.dispose()
+      }
+    }
+
+    // 4) Own deep agent + another deep session are not foreground activity.
+    {
+      const clock = createFakeClock(START)
+      clockNowRef.current = clock.nowMs
+      const t0 = clock.nowMs()
+      const stepTimes = []
+      const agents = createFakeAgents(makeScript(stepTimes, t0))
+      agents.list = () => {
+        const own = agents.created[0]
+        return own ? [{ id: own.sessionId, status: 'running' }, { id: 'deep_otherrun0001', status: 'running' }] : []
+      }
+      const { manager } = makeManager(fixture, {
+        inference, agents, clock,
+        config: { stepPacingMs: 0, cooperateWithForeground: true, foregroundYieldMaxMs: 5000, foregroundQuietMs: 300 },
+      })
+      try {
+        await manager.start(fixture.person.id, { force: true })
+        const state = await waitSettled(manager, fixture.person.id)
+        check('yield: own deep agent and other deep_ sessions are not foreground', state.latest?.status === 'done' && stepTimes.length === 2 && stepTimes[1] === 0, JSON.stringify(stepTimes))
+      } finally {
+        await manager.dispose()
+      }
+    }
+
+    // 5) User cancel while yielding: prompt cancellation, no result, no full yield wait.
+    {
+      const clock = createFakeClock(START)
+      clockNowRef.current = clock.nowMs
+      const t0 = clock.nowMs()
+      const stepTimes = []
+      const agents = createFakeAgents(makeScript(stepTimes, t0))
+      agents.list = () => [{ id: 'foreground-chat-running', status: 'running' }]
+      const { manager } = makeManager(fixture, {
+        inference, agents, clock,
+        config: { stepPacingMs: 0, cooperateWithForeground: true, foregroundYieldMaxMs: 10000, foregroundQuietMs: 300 },
+      })
+      try {
+        const started = await manager.start(fixture.person.id, { force: true })
+        for (let i = 0; i < 5; i += 1) {
+          await clock.advance(100)
+          await flush(6)
+        }
+        let cancelResult
+        let cancelError
+        manager.cancel(fixture.person.id, started.analysis.id).then((value) => { cancelResult = value }, (error) => { cancelError = error })
+        for (let i = 0; i < 30 && cancelResult === undefined && cancelError === undefined; i += 1) {
+          await clock.advance(100)
+          await new Promise((resolve) => setTimeout(resolve, 15))
+          await flush(6)
+        }
+        if (cancelError !== undefined) throw cancelError
+        if (cancelResult === undefined) throw new Error('cancel during foreground yield did not settle')
+        const cancelled = cancelResult
+        const state = await manager.state(fixture.person.id)
+        const stored = await manager.get(fixture.person.id, started.analysis.id)
+        const summary = state.history.find((item) => item.id === started.analysis.id)
+        check('cancel during foreground yield settles promptly as cancelled with no result', cancelled.analysis?.status === 'cancelled' && stored.analysis?.status === 'cancelled' && stored.analysis?.result === null && stored.analysis?.error === null && summary?.status === 'cancelled' && stepTimes.length === 1 && (clock.nowMs() - t0) <= 3000, JSON.stringify({ status: cancelled.analysis?.status, stored: stored.analysis && { id: stored.analysis.id, status: stored.analysis.status, result: stored.analysis.result, error: stored.analysis.error }, summary: summary && { id: summary.id, status: summary.status }, stepTimes, virtualMs: clock.nowMs() - t0 }))
       } finally {
         await manager.dispose()
       }
@@ -1049,6 +1220,7 @@ async function main() {
   await testDanglingRecovery()
   await testStaleFlows()
   await testConfigAndAvailability()
+  await testBackgroundPacingAndYield()
   await testApi()
   if (failures.length > 0) {
     console.log(`\n${failures.length} FAILED:`)

@@ -2821,6 +2821,13 @@ window.__ModuleLoader__.load({
       const total = Math.max(0, Math.floor(Number(seconds) || 0))
       return String(Math.floor(total / 60)).padStart(2, '0') + ':' + String(total % 60).padStart(2, '0')
     }
+    function deepFormatWait(seconds) {
+      const total = Math.max(0, Math.round(Number(seconds) || 0))
+      if (total < 60) return total + ' 秒'
+      const minutes = Math.floor(total / 60)
+      const rest = total % 60
+      return rest === 0 ? minutes + ' 分钟' : minutes + ' 分 ' + rest + ' 秒'
+    }
     function deepParseTime(value) {
       if (value === undefined || value === null || value === '') return 0
       if (value instanceof Date) {
@@ -3093,11 +3100,12 @@ window.__ModuleLoader__.load({
         else if (Array.isArray(memory.events)) memoryCount = memory.events.length
       }
       const budget = props.latest && props.latest.budget && typeof props.latest.budget === 'object' ? props.latest.budget : {}
-      const limitSec = Math.round(deepFirstPositive([budget.timeLimitMs], 120000) / 1000)
-      const maxSteps = deepFirstPositive([budget.maxSteps], 6)
+      const limitSec = Math.round(deepFirstPositive([budget.timeLimitMs], 1800000) / 1000)
+      const maxSteps = deepFirstPositive([budget.maxSteps], 30)
       const configuredModel = deepModelText(props.defaultModel) || deepModelText(props.latest && props.latest.model)
       const modelText = configuredModel || '跟随当前默认模型 / 插件配置'
       const focusText = props.focus === 'hypotheses' ? '重点复核风险假设' : props.focus === 'advice' ? '重点复核健康建议' : '综合复核建议与风险假设'
+      const estimateText = limitSec >= 120 ? '约 1–' + Math.min(15, Math.max(1, Math.round(limitSec / 60))) + ' 分钟' : '约 30–' + limitSec + ' 秒'
       const scopeText = target.kind === 'record'
         ? (targetRecord
           ? '记录 ' + (targetRecord.date || '') + ' 及之前（只纳入不晚于该日期的记录与记忆）'
@@ -3109,7 +3117,7 @@ window.__ModuleLoader__.load({
         ['分析范围', scopeText + (countText ? '；当前共 ' + countText : '')],
         ['分析重点', focusText],
         ['使用模型', modelText + (configuredModel ? '（跟随当前插件 / DSH 默认配置）' : '')],
-        ['预计耗时', '约 30–' + limitSec + ' 秒，会多次调用模型，消耗更多 token；上限 ' + limitSec + ' 秒 / ' + maxSteps + ' 步'],
+        ['预计耗时', estimateText + '，会多次调用模型，消耗更多 token；后台低优先级运行，会让位于繁忙的前台对话；安全上限 ' + deepFormatWait(limitSec) + ' / ' + maxSteps + ' 步'],
       ]
       const bullets = [
         ['shield', '只读检索记录与长期记忆，不会修改任何健康数据、建议或假设反馈'],
@@ -3396,10 +3404,10 @@ window.__ModuleLoader__.load({
         }
       }, [])
 
-      const limitMs = deepFirstPositive([budget.timeLimitMs, progress.timeLimitMs], 120000)
-      const softWarnMs = deepFirstPositive([budget.softWarnMs, progress.softWarnMs], 90000)
-      const maxSteps = deepFirstPositive([budget.maxSteps, progress.maxSteps], 6)
-      const maxToolCalls = deepFirstPositive([budget.maxToolCalls, progress.maxToolCalls], 10)
+      const limitMs = deepFirstPositive([budget.timeLimitMs, progress.timeLimitMs], 1800000)
+      const softWarnMs = deepFirstPositive([budget.softWarnMs, progress.softWarnMs], 1500000)
+      const maxSteps = deepFirstPositive([budget.maxSteps, progress.maxSteps], 30)
+      const maxToolCalls = deepFirstPositive([budget.maxToolCalls, progress.maxToolCalls], 80)
       const steps = Math.max(0, Number(progress.steps) || 0)
       const toolCalls = Math.max(0, Number(progress.toolCalls) || 0)
       const startedMs = deepParseTime(view.startedAt) || deepParseTime(view.createdAt)
@@ -3508,7 +3516,7 @@ window.__ModuleLoader__.load({
               index < stages.length - 1 ? h('span', { 'aria-hidden': true, style: { flex: 1, minWidth: 12, height: 1, margin: '0 9px', background: stage.state === 'done' ? deepWithAlpha(C.ok, 45) : C.border2 } }) : null))),
           h('div', { style: { display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap', padding: '12px 0 6px', borderTop: '1px solid ' + C.border } },
             h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 } },
-              h('div', { style: { position: 'relative', width: 58, height: 58, flexShrink: 0 }, role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': limitSec, 'aria-valuenow': Math.min(elapsedSec, limitSec), 'aria-label': '已用时间 ' + elapsedSec + ' 秒，上限 ' + limitSec + ' 秒' },
+              h('div', { style: { position: 'relative', width: 58, height: 58, flexShrink: 0 }, role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': limitSec, 'aria-valuenow': Math.min(elapsedSec, limitSec), 'aria-label': '已用时间 ' + deepFormatWait(elapsedSec) + '，上限 ' + deepFormatWait(limitSec) },
                 h('svg', { viewBox: '0 0 58 58', width: 58, height: 58, 'aria-hidden': 'true', style: { display: 'block', transform: 'rotate(-90deg)' } },
                   h('circle', { cx: 29, cy: 29, r: ringRadius, fill: 'none', stroke: C.layer2, strokeWidth: 5 }),
                   h('circle', { cx: 29, cy: 29, r: ringRadius, fill: 'none', stroke: ringColor, strokeWidth: 5, strokeLinecap: 'round', strokeDasharray: ringCircumference.toFixed(2), strokeDashoffset: (ringCircumference * (1 - ratio)).toFixed(2), style: { transition: reduced ? 'none' : 'stroke-dashoffset 0.4s ease' } })),
@@ -3517,7 +3525,7 @@ window.__ModuleLoader__.load({
                   h('small', { style: { fontSize: 8.5, color: C.sub, fontWeight: 400 } }, '/ ' + deepFormatClock(limitSec)))),
               h('div', { style: { display: 'flex', flexDirection: 'column', gap: 1 } },
                 h('span', { style: { fontSize: 10.5, color: C.sub } }, '已用时间'),
-                h('span', { style: { fontSize: 14, fontWeight: 650, fontVariantNumeric: 'tabular-nums' } }, Math.floor(elapsedSec) + ' 秒 ', h('small', { style: { fontSize: 11, fontWeight: 400, color: C.sub } }, '/ 上限 ' + limitSec + ' 秒')))),
+                h('span', { style: { fontSize: 14, fontWeight: 650, fontVariantNumeric: 'tabular-nums' } }, deepFormatWait(elapsedSec) + ' ', h('small', { style: { fontSize: 11, fontWeight: 400, color: C.sub } }, '/ 上限 ' + deepFormatWait(limitSec))))),
             h('div', { style: { display: 'flex', flexDirection: 'column', gap: 1 } },
               h('span', { style: { fontSize: 10.5, color: C.sub } }, '模型步数'),
               h('span', { style: { fontSize: 14, fontWeight: 650, fontVariantNumeric: 'tabular-nums' } }, steps + ' ', h('small', { style: { fontSize: 11, fontWeight: 400, color: C.sub } }, '/ ' + maxSteps + ' 步'))),
@@ -3528,14 +3536,14 @@ window.__ModuleLoader__.load({
               h('span', { style: { fontSize: 10.5, color: C.sub } }, '证据快照'),
               h('span', { style: { fontSize: 14, fontWeight: 650 } }, snapshotSummary)) : null,
             h('div', { style: { marginLeft: 'auto', fontSize: 11, color: nearLimit ? C.warn : C.sub, textAlign: 'right', lineHeight: 1.5 } },
-              nearLimit ? '接近时间上限，正在等待收尾…' : softSec + ' 秒后会提示接近上限',
+              nearLimit ? '接近时间上限，正在等待收尾…' : deepFormatWait(softSec) + '后提示接近上限',
               h('br'),
-              limitSec + ' 秒自动停止')),
+              deepFormatWait(limitSec) + '自动停止 · 低优先级后台运行')),
           h('div', { role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': limitSec, 'aria-valuenow': Math.min(elapsedSec, limitSec), 'aria-label': '已用时间占时间上限', style: { height: 5, borderRadius: 999, background: C.layer2, overflow: 'hidden', margin: '8px 0 14px' } },
             h('span', { 'aria-hidden': true, className: 'hm-deep-anim', style: { display: 'block', height: '100%', width: (ratio * 100).toFixed(1) + '%', borderRadius: 999, background: ringColor, transition: reduced ? 'none' : 'width 0.4s ease' } })),
           h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', fontSize: 11, color: C.sub, marginBottom: 6 } },
             h('span', { style: { fontWeight: 600 } }, '实时检索活动'),
-            h('span', null, '可切换到其他页面，完成后结果会保留')),
+            h('span', null, '后台低优先级运行 · 可切换到其他页面，完成后结果会保留')),
           h('div', { role: 'log', 'aria-live': 'off', 'aria-label': '实时检索活动', style: { border: '1px solid ' + C.border, borderRadius: 10, overflow: 'hidden', background: C.layer } },
             hiddenRows > 0 ? h('div', { style: { padding: '6px 11px', fontSize: 10.5, color: C.sub, borderBottom: '1px solid ' + C.border, background: C.layer2 } }, '仅显示最近 8 条活动（共 ' + activity.rows.length + ' 条）') : null,
             rows.length === 0 && activity.snapshotRow ? h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 11px', borderBottom: '1px solid ' + C.border, fontSize: 12 } },
@@ -3551,7 +3559,7 @@ window.__ModuleLoader__.load({
               h('span', { style: { color: C.sub, fontSize: 11, flexShrink: 0 } }, nearLimit ? '等待收尾…' : '进行中…'))),
           h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 7, color: C.sub, fontSize: 11.5, lineHeight: 1.6, marginTop: 12 } },
             h('span', { 'aria-hidden': true, style: { color: C.ok, flexShrink: 0, marginTop: 2 } }, h(DeepIcon, { name: 'shield', size: 14 })),
-            h('span', null, '只读分析中，不会修改你的健康记录、建议或假设。急症规则提示始终独立生效；如有持续或加重的不适，请不要等待分析结果，直接就医。'))))
+            h('span', null, '只读分析中，不会修改你的健康记录、建议或假设。急症规则提示始终独立生效；如有持续或加重的不适，请不要等待分析结果，直接就医。后台会让位于正在进行的对话，并在步骤间短暂停顿，不会阻塞你继续工作。'))))
     }
 
     // ---------------------------------------------------------- summary card
@@ -4799,7 +4807,7 @@ window.__ModuleLoader__.load({
             h(Button, { kind: 'primary', disabled: busy, onClick: props.onStart }, busy ? h(DeepSpinner, { size: 11, color: '#fff' }) : h(DeepIcon, { name: 'sparkle', size: 13 }), busy ? '正在启动…' : '开始深度分析（Agent 模式）'),
             h('span', { style: { fontSize: 11, color: C.sub, display: 'inline-flex', alignItems: 'center', gap: 5, lineHeight: 1.5 } },
               h(DeepIcon, { name: 'shield', size: 13, style: { color: C.ok } }),
-              '只读 · 不改建议、不改记录 · 不诊断 · 预计 30–120 秒，会多次调用模型')),
+              '只读 · 不改建议、不改记录 · 不诊断 · 预计 1–15 分钟，后台低优先级运行，会多次调用模型')),
           reasons.length > 0 ? h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 7, flexWrap: 'wrap', padding: '9px 11px', borderRadius: 10, background: 'color-mix(in srgb, ' + C.warn + ' 6%, ' + C.layer2 + ')', border: '1px solid ' + deepWithAlpha(C.warn, 22), fontSize: 11.5, marginTop: 14, color: C.sub, lineHeight: 1.65 } },
             h('span', { 'aria-hidden': true, style: { color: C.warn, flexShrink: 0, marginTop: 1 } }, h(DeepIcon, { name: 'alert', size: 14 })),
             h('span', null, h('strong', { style: { color: C.text } }, '快速结果提示：'), '有值得进一步核对的信号（' + reasons.map((reason) => itemText(reason.label)).filter(Boolean).join('、') + '）。可以尝试深度分析，核对完整资料后再与医生讨论。')) : null),
@@ -5422,11 +5430,11 @@ window.__ModuleLoader__.load({
         const timer = setInterval(() => {
           if (cancelled || inFlight) return
           ticks += 1
-          // Poll gently in a hidden tab so the server stays quiet.
+          // Background-friendly polling: 2 s while visible, ~6 s while hidden.
           if (typeof document !== 'undefined' && document.hidden && ticks % 3 !== 0) return
           inFlight = true
           Promise.resolve(loadDeep(selectedId)).catch(() => {}).finally(() => { inFlight = false })
-        }, 1000)
+        }, 2000)
         return () => {
           cancelled = true
           clearInterval(timer)

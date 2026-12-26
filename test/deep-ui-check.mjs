@@ -393,7 +393,7 @@ try {
   const unavailableText = render(ui.DeepAnalysisTab, { ...baseTabProps, deepState: { available: false, unavailableReason: '当前没有可用的 Agent 服务', suggestion: { recommended: false, reasons: [] }, active: null, latest: null, history: [] } })
   check('unavailable view explains reason and keeps fallback copy', unavailableText.includes('当前无法使用深度分析') && unavailableText.includes('当前没有可用的 Agent 服务') && unavailableText.includes('快速评估、规则预警与已有健康记录仍然可用') && lastRenderErrors.length === 0, unavailableText.slice(0, 240))
   const emptyText = render(ui.DeepAnalysisTab, { ...baseTabProps, deepState: { ...deepStateDone, latest: null, history: [], active: null } })
-  check('empty view explains deep analysis and shows start CTA', emptyText.includes('按需升级的 AI 复核') && emptyText.includes('开始深度分析（Agent 模式）') && emptyText.includes('只读') && emptyText.includes('不会被自动触发') && lastRenderErrors.length === 0, emptyText.slice(0, 260))
+  check('empty view explains deep analysis and shows start CTA', emptyText.includes('按需升级的 AI 复核') && emptyText.includes('开始深度分析（Agent 模式）') && emptyText.includes('只读') && emptyText.includes('不会被自动触发') && emptyText.includes('预计 1–15 分钟') && emptyText.includes('后台低优先级运行') && lastRenderErrors.length === 0, emptyText.slice(0, 260))
 
   console.log('deep UI: running state')
   const runStart = Date.now() - 37000
@@ -427,6 +427,14 @@ try {
   check('running shows budget counters and step progress', /2\s*\/\s*6\s*步/.test(runningText) && /3\s*\/\s*10\s*次/.test(runningText) && /(37|38)\s*秒/.test(runningText) && /0?0:(37|38)/.test(runningText), runningText.slice(0, 300))
   check('running marks in-flight tool as running, not completed', runningText.includes('进行中…') && lastRenderErrors.length === 0, runningText.slice(0, 300))
   check('running displays read-only and emergency-rule note', runningText.includes('只读分析中') && runningText.includes('急症规则提示始终独立生效'))
+  check('running explains low-priority background yielding and pacing', runningText.includes('后台低优先级运行') && runningText.includes('后台会让位于正在进行的对话，并在步骤间短暂停顿'))
+  const generousView = {
+    ...runningView,
+    budget: { ...runningView.budget, maxSteps: 30, maxToolCalls: 80, timeLimitMs: 1800000, softWarnMs: 1500000, maxOutputTokens: 24000 },
+    progress: { ...runningView.progress, steps: 5, toolCalls: 9, elapsedMs: 44000, maxSteps: 30, maxToolCalls: 80, timeLimitMs: 1800000, softWarnMs: 1500000 },
+  }
+  const generousText = render(ui.DeepAnalysisTab, { ...baseTabProps, deepState: { ...deepStateDone, active: generousView, latest: null, history: [generousView] } })
+  check('generous limits display as 30 steps / 80 reads / 30 minutes', /5\s*\/\s*30\s*步/.test(generousText) && /9\s*\/\s*80\s*次/.test(generousText) && /25\s*分钟后提示接近上限/.test(generousText) && /30\s*分钟自动停止/.test(generousText) && /上限\s*30\s*分钟/.test(generousText) && /00:44\s*\/\s*30:00/.test(generousText) && lastRenderErrors.length === 0, generousText.slice(0, 360))
   const narrowRunningText = render(ui.DeepAnalysisTab, { ...baseTabProps, deepState: runningState }, 430)
   check('narrow viewport renders running state without errors', lastRenderErrors.length === 0 && narrowRunningText.includes('正在只读分析中'), lastRenderErrors.slice(0, 2).join(' ; '))
   const narrowDoneText = render(ui.DeepAnalysisTab, baseTabProps, 430)
@@ -441,7 +449,12 @@ try {
     person: personProp, records: recordsProp, memory: { stats: { total: 3 }, events: [] }, target: { kind: 'record', recordId: dec.record.id }, focus: 'all',
     defaultModel: deepStateDone.model, latest: view, available: true, unavailableReason: '', busy: false, error: '', onClose: () => {}, onConfirm: () => {},
   })
-  check('confirm dialog shows scope, model, cost and read-only promises', confirmText.includes('深度分析（Agent 模式）') && confirmText.includes('界面测试成员') && confirmText.includes('2026-12-20') && confirmText.includes('deepseek-v4.1-flash') && confirmText.includes('多次调用模型') && confirmText.includes('不会修改任何健康数据') && confirmText.includes('不会诊断') && confirmText.includes('开始分析') && lastRenderErrors.length === 0, confirmText.slice(0, 300))
+  check('confirm dialog shows scope, model, cost and read-only promises', confirmText.includes('深度分析（Agent 模式）') && confirmText.includes('界面测试成员') && confirmText.includes('2026-12-20') && confirmText.includes('deepseek-v4.1-flash') && confirmText.includes('多次调用模型') && confirmText.includes('不会修改任何健康数据') && confirmText.includes('不会诊断') && confirmText.includes('开始分析') && confirmText.includes('后台低优先级运行') && confirmText.includes('会让位于繁忙的前台对话') && lastRenderErrors.length === 0, confirmText.slice(0, 300))
+  const generousConfirmText = render(ui.DeepConfirmDialog, {
+    person: personProp, records: recordsProp, memory: { stats: { total: 3 }, events: [] }, target: { kind: 'person' }, focus: 'all',
+    defaultModel: deepStateDone.model, latest: null, available: true, unavailableReason: '', busy: false, error: '', onClose: () => {}, onConfirm: () => {},
+  })
+  check('confirm dialog falls back to generous defaults (30 minutes / 30 steps / 1–15 min estimate)', generousConfirmText.includes('约 1–15 分钟') && generousConfirmText.includes('安全上限 30 分钟 / 30 步') && generousConfirmText.includes('后台低优先级运行') && lastRenderErrors.length === 0, generousConfirmText.slice(0, 360))
 } finally {
   await rm(root, { recursive: true, force: true }).catch(() => {})
 }

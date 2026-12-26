@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-health-manager",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "DeepSeek Harness plugin: 多成员健康管理（体检报告导入、长期健康记忆、多模态日常记录、基于长寿管理框架的 AI 建议与可能健康问题提示，以及只读 Agent 深度复核）",
   "license": "MIT",
   "author": "yanjie098",

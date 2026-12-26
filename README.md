@@ -13,6 +13,7 @@
 > ⚠️ 本插件是健康管理辅助工具，所有风险提示/建议仅供健康管理参考，**不能替代医生诊断或处方**。出现急症或危险信号时请立即联系急救（中国大陆 120）或前往急诊。
 
 > 版本说明：
+> - `v0.5.0`：大幅放宽深度分析预算（默认 **30 步 / 80 次只读检索 / 30 分钟**，单次工具输出 8000 字符、累计 160000 字符），并支持**低优先级后台慢跑**：步骤间短暂停顿，后续步骤在前台对话/子任务繁忙时主动让行（每步最多等待 30 秒），前台空闲后自动继续；首次步骤立即开始，停止/超时仍能及时响应。界面轮询降至 2 秒（隐藏页约 6 秒）。
 > - `v0.4.1`：新增「深度分析（Agent 模式）」——DSH Agent 独立会话、多步只读检索与严格校验、独立结果存档与证据可视化界面；快速通道与急症规则不变。本版本已在真实 DSH 桌面 profile 与真实模型上完成接口和界面联调，并针对推理模型修正默认输出预算与推理强度（`maxOutputTokens: 24000`、`reasoningEffort: low`）。
 > - `v0.3.2`：PDF 渲染改为内置 PDFium（无需安装 Poppler/Ghostscript），支持识别 PDF 全部页面（超过 20 页自动分批识别、去重合并）；修复保存体检记录后自动生成健康建议因模型超时/瞬时失败或输出上限而未写入的问题；修复 `health_*` 工具在成员暂无记录时输出被 Host 拒绝的问题。
 > - `v0.3.1` 为合并发布版，包含原计划 `v0.2.0` 的长期记忆核心（文字/文件/语音、检索、工具与界面）和 `v0.3.0` 的实时推断（确定性急症规则 + 后台 LLM 风险假设与反馈），并合入真实安装联调中修复的问题（含网关 `x-opencode-session` 路由、否定语义误报等）。
@@ -40,10 +41,10 @@
 
 ```sh
 # 从 GitHub 安装（本机 profile 为 desktop）
-dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.4.1'
+dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.5.0'
 
 # 公开可访问时也可用简写
-dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.4.1
+dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.5.0
 
 # 或者从本地目录安装
 pnpm install
@@ -82,15 +83,19 @@ dsh plugin --profile desktop remove dsh-plugin-health-manager
       enabled: true             # 是否启用「深度分析（Agent 模式）」；仅用户手动触发才调用模型
       provider: ''              # 留空跟随当前默认模型（或顶层 provider/model 覆盖）
       model: ''
-      maxSteps: 6               # 最多模型请求步数（含最终提交）
-      maxToolCalls: 10          # 最多只读工具调用次数
-      timeLimitMs: 120000       # 单次深度分析总超时（毫秒）
-      softWarnMs: 90000         # UI 提示接近时间上限
+      maxSteps: 30              # 最多模型请求步数（安全上限，不是目标；可配 2–60）
+      maxToolCalls: 80          # 最多只读工具调用次数（可配 1–200）
+      timeLimitMs: 1800000      # 单次深度分析墙钟上限，默认 30 分钟（可配 30000–3600000）
+      softWarnMs: 1500000       # UI 提示接近时间上限，默认 25 分钟
       toolTimeoutMs: 15000
-      maxToolOutputChars: 6000
-      maxToolOutputCharsTotal: 40000
+      maxToolOutputChars: 8000  # 单次工具输出上限（字符）
+      maxToolOutputCharsTotal: 160000 # 累计工具输出上限（字符，最高 500000）
       maxOutputTokens: 24000      # 单次模型输出上限（含内部思考与 submit 参数，1000–64000）
       reasoningEffort: low        # 深度会话推理强度：off/low/high/max（取决于模型）；'' 跟随适配器默认
+      stepPacingMs: 1200          # 步骤间停顿（毫秒，0–10000）；0 表示不停顿
+      cooperateWithForeground: true # 后续步骤是否让位于正在运行的前台对话/子任务
+      foregroundYieldMaxMs: 30000 # 每步最多为前台让行多久（毫秒，0–300000）
+      foregroundQuietMs: 1500     # 前台空闲持续多久后继续（毫秒）
       maxRetained: 10           # 每名成员保留最近多少份深度分析
       maxConcurrentRuns: 2      # 全局同时进行的深度分析上限（每成员仍限 1 个）
 ```
@@ -117,8 +122,8 @@ dsh plugin --profile desktop remove dsh-plugin-health-manager
 「可能的问题」「健康建议」等快速结果继续自动更新，不经过 Agent 循环。深度分析是**用户主动触发**的增强复核，位于「深度分析」tab：
 
 1. 在「可能的问题」或「健康建议」点击 `[✦ 深度分析]`，或在出现升级提示（证据冲突、多条 urgent 假设、信息不足且仍有可核对资料等）时点击「深度分析（Agent 模式）」。
-2. 核对确认框中的成员、分析范围、当前模型、预计耗时（约 30–120 秒，会多次调用模型）与只读说明后点击「开始分析」；也可在「深度分析」tab 的空状态开始。
-3. 运行中可看到证据快照、当前步骤/工具调用、已用时间与上限；可随时「停止分析」，可切换到其他 tab 或成员，后台完成的结果会保留。达到步数、工具调用或时间上限时会自动停止并给出原因。
+2. 核对确认框中的成员、分析范围、当前模型、预计耗时（约 1–15 分钟，会多次调用模型）与只读/后台说明后点击「开始分析」；也可在「深度分析」tab 的空状态开始。
+3. 运行中可看到证据快照、当前步骤/工具调用、已用时间与安全上限；可随时「停止分析」，可切换到其他 tab、成员或继续处理其它对话；本次分析会以低优先级在后台继续，完成后结果会保留。达到步数、工具调用或时间上限时会自动停止并给出原因。
 4. 完成后在「深度分析」tab 查看独立结果：
    - **结论摘要与风险分层**：总体风险、关注系统数、与快速结果的证据覆盖对比、按紧急度分层的假设计数；
    - **证据如何支撑结论**：证据→结论关系图（支持实线 / 反证虚线 / 建议引用细线）及可切换的列表视图；点击证据可看原文引用、来源和关联结论；
@@ -135,7 +140,8 @@ dsh plugin --profile desktop remove dsh-plugin-health-manager
 - **只读**：深度 Agent 只装配 5 个只读查询工具（基线概况、记录列表/详情、记忆检索、趋势）和 1 个结果提交工具；`agentCtx.tools.restrict({ allow: [] })` 会移除继承的写库、文件、Shell、Web 等工具，并额外注册工具 guard 仅放行上述 6 个名称。工具服务端绑定当前成员，不能查询其他成员。
   - **beta 已知限制**：在当前 DSH `0.3.0-rc.5` 下，若 profile 启用了 CUA，CUA 提供方仍会向会话工具 schema 注入 `cua_run_code`（其子作用域注册不受 `tools.restrict` 影响）。这是当前 beta 未完全收紧的边界，计划在后续版本改为彻底不注入；在此之前请勿把它当作对抗不可信输入的强隔离。
 - **冻结证据快照**：分析开始时生成去标识化（成员姓名→“成员”）的证据快照；本次运行的工具只读取该快照，结果用快照哈希判断是否过期。分析期间新增数据不会导致引用漂移。
-- **强制预算**：DSH agent loop 本身没有内置步数预算，插件通过 `agent/pre-step` 监听、工具计数、墙钟定时器与 `agent.cancel()` 强制限制；默认 6 步 / 10 次工具调用 / 120 秒，超限结果不保存为有效结论。每次模型请求默认 `maxOutputTokens: 24000`、`reasoningEffort: low`，避免推理模型的内部思考先耗尽输出预算而无法提交。
+- **强制预算**：DSH agent loop 本身没有内置步数预算，插件通过 `agent/pre-step` 监听、工具计数、墙钟定时器与 `agent.cancel()` 强制限制；默认安全上限为 **30 步 / 80 次只读工具调用 / 30 分钟**（单次工具输出 8000 字符、累计 160000 字符），超限结果不保存为有效结论。提示词明确这些是安全护栏而非目标，通常 3–8 步即可完成；避免模型为了用满预算而低效循环。每次模型请求默认 `maxOutputTokens: 24000`、`reasoningEffort: low`，避免推理模型的内部思考先耗尽输出预算而无法提交。
+- **后台低优先级慢跑**：第一个模型步骤在确认后立即开始；后续步骤之间默认停顿 `stepPacingMs`（1.2 秒）。如果启动下一步时 `ctx.agents.list()` 显示还有其它 DSH Agent 正在运行（前台对话、子代理、侧边会话等），深度分析会让行，等待前台空闲 `foregroundQuietMs`（1.5 秒）后再继续；每个步骤最多让行 `foregroundYieldMaxMs`（30 秒），避免无限饿死。前台一直忙碌时最多等待 30 秒后仍会继续推进；空闲时不会额外等待。等待期间停止/取消/超时以约 200ms 切片及时响应，等待时间计入 30 分钟墙钟。`cooperateWithForeground: false` 可关闭让行，`stepPacingMs: 0` 可关闭步骤停顿。前端运行中轮询为 2 秒（隐藏页约 6 秒），离开「深度分析」tab 或切换成员不会停止后台运行。
 - **严格校验**：最终结果必须通过 `submit_deep_analysis` 提交；服务端校验结构与长度、诊断式措辞、证据 ID 是否存在于快照、引用原文是否匹配、数据性建议是否有证据覆盖；校验不通过会让模型在剩余预算内修正，仍不通过则标记失败并保留原因。
 - **独立存档**：结果保存在 `<dataDir>/<personId>/deep-analysis/`，不修改 `health.json`、`advices`、`hypotheses.json` 或反馈状态。删除成员会级联删除；删除被引用/作为目标的记录或记忆会清理相关深度结果，其余自动标为过期。
 - **独立会话与隐私**：每次运行创建独立的 DSH side 会话（`sessionId` 以 `deep_` 开头），沿用 DSH 的会话持久化策略；结果记录 `sessionId` 与受控 `trace`（步骤、工具名、参数/结果摘要、耗时），不保存模型思维链或完整工具原文。确认框和本说明提示会调用当前配置的模型（可能为云端）。
@@ -224,5 +230,13 @@ node test/deep-ui-check.mjs    # Client+Host 契约：真实校验结果渲染�
 - 真实 Web 界面（独立 headless Edge 加载 DSH Web 面板）：打开健康管理 → 选择成员 →「深度分析」tab → 开始 → 确认框 → 运行进度 → 完成结果，界面无 console/page error；实际运行 4 步 / 7 次只读检索 / 1 分 28 秒，结果页完整显示摘要、风险分层、证据→结论关系图、证据详情、时间线、12 系统矩阵、假设、建议、引用与「分析过程」。
 - 首轮真实联调发现：默认 `maxOutputTokens: 8000` 被推理模型内部思考耗尽（第 3 步输出 8000 token、未发出 submit），导致 `DEEP_NO_RESULT`；已将默认值提高到 24000、默认 `reasoningEffort: low` 并加强提示词，后续真实 API 与界面运行均成功。
 - 自动化测试仍以桩 Agent / 桩 React 为主，不调用真实模型；上述真实环境记录为人工/脚本联调证据。
+
+**v0.5.0 后台慢跑 / 放宽上限的真实联调（同日，临时成员测试后已删除）：**
+
+- **场景 A（2 条体检 + 3 条记忆）**：真实 API 运行 `6 步 / 5 次只读检索 / wall 315 秒`。第 4 步提交被校验拒绝（4 项）、第 5 步修正后仍被拒（2 项）、第 6 步修正通过（最终 5 条假设 / 5 条引用）。此前旧的 120 秒墙钟会在修复提交前终止任务，旧的 6 步上限也没有重试余量；新默认值完整跑完。扣除 5 次约 30 秒的前台让行与步骤停顿后，有效工作约 159 秒。
+- **场景 B（复现用户截图：仅 1 条大体检记录、21 项指标 + 约 1.3k 字报告原文，0 条长期记忆）**：真实 API 运行 `5 步 / 4 次只读检索 / wall 238 秒`（4 次前台让行约 120 秒，有效工作约 113 秒）；第 4 步提交被校验拒绝、第 5 步修正通过，最终 6 条假设、1 条来源引用。旧 120 秒限制会在提交校验阶段终止；新预算完成。
+- **让行真实生效**：A/B 的步骤 trace 显示首步立即开始，后续步骤间隔约 33 秒（30 秒让行上限 + 1.2 秒停顿）；`agents.list()` 将正在运行的根会话识别为前台并触发等待。真实运行中在前台让行窗口内取消：`cancel` 在 **186ms** 内返回，状态 `cancelled`、`error: null`、无结果。
+- **真实 Web 界面（headless Edge 加载运行中的 DSH Web GUI）**：选择场景 B 成员打开已完成结果（5 步 / 4 次只读 / 3 分 58 秒），点击「重新分析」→ 确认框显示「预计耗时 约 1–15 分钟…后台低优先级运行，会让位于繁忙的前台对话；安全上限 30 分钟 / 30 步」→ 启动后运行页显示 `已用时间 … / 上限 30 分钟`、`模型步数 1 / 30 步`、`只读检索 2 / 80 次`、`25 分钟后提示接近上限`、`30 分钟自动停止 · 低优先级后台运行` 与后台让行说明 → 完成页实际 4 步 / 5 次只读检索 / 3 分 25 秒，6 条假设、1 条来源引用，结果可视化正常；浏览器全程 0 个 console/page error。
+- 测试结束后临时成员、临时脚本、测试 Cookie、headless Edge 配置与截图均已清理；真实成员目录与数据未改动。
 
 开发计划与调研见 [docs/plans/long-term-health-memory.md](docs/plans/long-term-health-memory.md)；深度分析方案与视觉稿见 [docs/plans/deep-analysis-agent.md](docs/plans/deep-analysis-agent.md) 与 [docs/plans/deep-analysis-mockup.html](docs/plans/deep-analysis-mockup.html)。
