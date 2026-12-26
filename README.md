@@ -13,7 +13,7 @@
 > ⚠️ 本插件是健康管理辅助工具，所有风险提示/建议仅供健康管理参考，**不能替代医生诊断或处方**。出现急症或危险信号时请立即联系急救（中国大陆 120）或前往急诊。
 
 > 版本说明：
-> - `v0.4.0`：新增「深度分析（Agent 模式）」——只读 DSH Agent 独立会话、多步证据检索与校验、独立结果存档与可视化界面；快速通道与急症规则不变。
+> - `v0.4.1`：新增「深度分析（Agent 模式）」——DSH Agent 独立会话、多步只读检索与严格校验、独立结果存档与证据可视化界面；快速通道与急症规则不变。本版本已在真实 DSH 桌面 profile 与真实模型上完成接口和界面联调，并针对推理模型修正默认输出预算与推理强度（`maxOutputTokens: 24000`、`reasoningEffort: low`）。
 > - `v0.3.2`：PDF 渲染改为内置 PDFium（无需安装 Poppler/Ghostscript），支持识别 PDF 全部页面（超过 20 页自动分批识别、去重合并）；修复保存体检记录后自动生成健康建议因模型超时/瞬时失败或输出上限而未写入的问题；修复 `health_*` 工具在成员暂无记录时输出被 Host 拒绝的问题。
 > - `v0.3.1` 为合并发布版，包含原计划 `v0.2.0` 的长期记忆核心（文字/文件/语音、检索、工具与界面）和 `v0.3.0` 的实时推断（确定性急症规则 + 后台 LLM 风险假设与反馈），并合入真实安装联调中修复的问题（含网关 `x-opencode-session` 路由、否定语义误报等）。
 
@@ -40,10 +40,10 @@
 
 ```sh
 # 从 GitHub 安装（本机 profile 为 desktop）
-dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.3.2'
+dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.4.1'
 
 # 公开可访问时也可用简写
-dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.3.2
+dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.4.1
 
 # 或者从本地目录安装
 pnpm install
@@ -89,7 +89,8 @@ dsh plugin --profile desktop remove dsh-plugin-health-manager
       toolTimeoutMs: 15000
       maxToolOutputChars: 6000
       maxToolOutputCharsTotal: 40000
-      maxOutputTokens: 8000
+      maxOutputTokens: 24000      # 单次模型输出上限（含内部思考与 submit 参数，1000–64000）
+      reasoningEffort: low        # 深度会话推理强度：off/low/high/max（取决于模型）；'' 跟随适配器默认
       maxRetained: 10           # 每名成员保留最近多少份深度分析
       maxConcurrentRuns: 2      # 全局同时进行的深度分析上限（每成员仍限 1 个）
 ```
@@ -131,9 +132,10 @@ dsh plugin --profile desktop remove dsh-plugin-health-manager
 
 ### 边界与数据
 
-- **只读**：深度 Agent 只装配 5 个只读查询工具（基线概况、记录列表/详情、记忆检索、趋势）和 1 个结果提交工具；`agentCtx.tools.restrict({ allow: [] })` 会移除所有继承工具，不暴露写库工具、文件、Shell、Web、CUA 或 `run_code`。工具服务端绑定当前成员，不能查询其他成员。
+- **只读**：深度 Agent 只装配 5 个只读查询工具（基线概况、记录列表/详情、记忆检索、趋势）和 1 个结果提交工具；`agentCtx.tools.restrict({ allow: [] })` 会移除继承的写库、文件、Shell、Web 等工具，并额外注册工具 guard 仅放行上述 6 个名称。工具服务端绑定当前成员，不能查询其他成员。
+  - **beta 已知限制**：在当前 DSH `0.3.0-rc.5` 下，若 profile 启用了 CUA，CUA 提供方仍会向会话工具 schema 注入 `cua_run_code`（其子作用域注册不受 `tools.restrict` 影响）。这是当前 beta 未完全收紧的边界，计划在后续版本改为彻底不注入；在此之前请勿把它当作对抗不可信输入的强隔离。
 - **冻结证据快照**：分析开始时生成去标识化（成员姓名→“成员”）的证据快照；本次运行的工具只读取该快照，结果用快照哈希判断是否过期。分析期间新增数据不会导致引用漂移。
-- **强制预算**：DSH agent loop 本身没有内置步数预算，插件通过 `agent/pre-step` 监听、工具计数、墙钟定时器与 `agent.cancel()` 强制限制；默认 6 步 / 10 次工具调用 / 120 秒，超限结果不保存为有效结论。
+- **强制预算**：DSH agent loop 本身没有内置步数预算，插件通过 `agent/pre-step` 监听、工具计数、墙钟定时器与 `agent.cancel()` 强制限制；默认 6 步 / 10 次工具调用 / 120 秒，超限结果不保存为有效结论。每次模型请求默认 `maxOutputTokens: 24000`、`reasoningEffort: low`，避免推理模型的内部思考先耗尽输出预算而无法提交。
 - **严格校验**：最终结果必须通过 `submit_deep_analysis` 提交；服务端校验结构与长度、诊断式措辞、证据 ID 是否存在于快照、引用原文是否匹配、数据性建议是否有证据覆盖；校验不通过会让模型在剩余预算内修正，仍不通过则标记失败并保留原因。
 - **独立存档**：结果保存在 `<dataDir>/<personId>/deep-analysis/`，不修改 `health.json`、`advices`、`hypotheses.json` 或反馈状态。删除成员会级联删除；删除被引用/作为目标的记录或记忆会清理相关深度结果，其余自动标为过期。
 - **独立会话与隐私**：每次运行创建独立的 DSH side 会话（`sessionId` 以 `deep_` 开头），沿用 DSH 的会话持久化策略；结果记录 `sessionId` 与受控 `trace`（步骤、工具名、参数/结果摘要、耗时），不保存模型思维链或完整工具原文。确认框和本说明提示会调用当前配置的模型（可能为云端）。
@@ -213,5 +215,14 @@ node test/deep-core-check.mjs  # Host：深度建议规则、快照哈希/去标
 node test/deep-tools-check.mjs # Host：深度只读工具分页/预算/超时/提交状态机
 node test/deep-ui-check.mjs    # Client+Host 契约：真实校验结果渲染深度分析 tab 各状态（桩 React）
 ```
+
+### 真实环境联调记录（2026-12-26）
+
+在 DSH `0.3.0-rc.5` 桌面 profile（插件通过 bundle 热重载生效，模型 `opencode-go/deepseek-v4.1-flash`）上使用临时合成成员完成真实端到端验证，测试后已删除临时成员：
+
+- 真实模型 API 流程：3 步 / 5 次只读检索 / 约 50 秒完成，`submit_deep_analysis` 校验通过（5 条假设、5 条引用、12 个建议路径全部可定位）；历史、复用、过期、强制重跑、取消、删除、级联清理与去标识化 15 项检查通过，`health.json` 未被深度分析修改。
+- 真实 Web 界面（独立 headless Edge 加载 DSH Web 面板）：打开健康管理 → 选择成员 →「深度分析」tab → 开始 → 确认框 → 运行进度 → 完成结果，界面无 console/page error；实际运行 4 步 / 7 次只读检索 / 1 分 28 秒，结果页完整显示摘要、风险分层、证据→结论关系图、证据详情、时间线、12 系统矩阵、假设、建议、引用与「分析过程」。
+- 首轮真实联调发现：默认 `maxOutputTokens: 8000` 被推理模型内部思考耗尽（第 3 步输出 8000 token、未发出 submit），导致 `DEEP_NO_RESULT`；已将默认值提高到 24000、默认 `reasoningEffort: low` 并加强提示词，后续真实 API 与界面运行均成功。
+- 自动化测试仍以桩 Agent / 桩 React 为主，不调用真实模型；上述真实环境记录为人工/脚本联调证据。
 
 开发计划与调研见 [docs/plans/long-term-health-memory.md](docs/plans/long-term-health-memory.md)；深度分析方案与视觉稿见 [docs/plans/deep-analysis-agent.md](docs/plans/deep-analysis-agent.md) 与 [docs/plans/deep-analysis-mockup.html](docs/plans/deep-analysis-mockup.html)。

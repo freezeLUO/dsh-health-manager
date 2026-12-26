@@ -31,7 +31,13 @@ export const DEEP_ANALYSIS_DEFAULTS = Object.freeze({
   toolTimeoutMs: 15000,
   maxToolOutputChars: 6000,
   maxToolOutputCharsTotal: 40000,
-  maxOutputTokens: 8000,
+  // Deep analysis submits a large structured tool call, and reasoning-capable
+  // models also spend output tokens on internal reasoning before that call.
+  maxOutputTokens: 24000,
+  // Explicit reasoning level keeps latency/cost predictable on routes such as
+  // opencode-go/deepseek-v4.1-flash whose default thinking can exhaust the
+  // output budget before a tool call is emitted. '' follows the adapter default.
+  reasoningEffort: 'low',
   maxRetained: 10,
   maxConcurrentRuns: 2,
 })
@@ -90,10 +96,26 @@ export function resolveDeepConfig(settings) {
     toolTimeoutMs: intInRange(raw.toolTimeoutMs, 1000, 60000, DEEP_ANALYSIS_DEFAULTS.toolTimeoutMs),
     maxToolOutputChars,
     maxToolOutputCharsTotal,
-    maxOutputTokens: intInRange(raw.maxOutputTokens, 1000, 16000, DEEP_ANALYSIS_DEFAULTS.maxOutputTokens),
+    maxOutputTokens: intInRange(raw.maxOutputTokens, 1000, 64000, DEEP_ANALYSIS_DEFAULTS.maxOutputTokens),
+    reasoningEffort: normalizeReasoningEffort(raw.reasoningEffort),
     maxRetained: intInRange(raw.maxRetained, 1, 50, DEEP_ANALYSIS_DEFAULTS.maxRetained),
     maxConcurrentRuns: intInRange(raw.maxConcurrentRuns, 1, 8, DEEP_ANALYSIS_DEFAULTS.maxConcurrentRuns),
   }
+}
+
+/**
+ * Normalize `settings.deepAnalysis.reasoningEffort`. `undefined` keeps the
+ * plugin default; an explicit empty string means "adapter default" and
+ * suppresses the AgentOptions field. Provider-specific effort ids are passed
+ * through as-is when they are short identifier-like strings.
+ * @param {unknown} value raw configured value
+ */
+function normalizeReasoningEffort(value) {
+  if (value === undefined || value === null) return DEEP_ANALYSIS_DEFAULTS.reasoningEffort
+  if (typeof value !== 'string') return DEEP_ANALYSIS_DEFAULTS.reasoningEffort
+  const text = value.trim()
+  if (text === '') return ''
+  return /^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(text) ? text : DEEP_ANALYSIS_DEFAULTS.reasoningEffort
 }
 
 /**
@@ -944,7 +966,12 @@ export class HealthDeepAnalysis {
       const handle = await agents.create({
         sessionId: run.sessionId,
         meta: { origin: 'side' },
-        agentOptions: { provider: run.route.provider, model: run.route.model, maxTokens: run.cfg.maxOutputTokens },
+        agentOptions: {
+          provider: run.route.provider,
+          model: run.route.model,
+          maxTokens: run.cfg.maxOutputTokens,
+          ...(run.cfg.reasoningEffort ? { reasoningEffort: run.cfg.reasoningEffort } : {}),
+        },
         setup: async (agentCtx, agent) => {
           run.agentCtx = agentCtx
           if (run.stopRequested || run.terminal || this.disposed) return
@@ -1122,7 +1149,7 @@ export class HealthDeepAnalysis {
       result: null,
       error: {
         code: 'DEEP_NO_RESULT',
-        message: '模型未调用 submit_deep_analysis 提交结果，未生成有效结论。请重试或更换支持工具调用的模型。',
+        message: '模型未调用 submit_deep_analysis 提交结果（也可能在思考或输出阶段耗尽了输出 token），未生成有效结论。请重试或更换更擅长工具调用的模型。',
       },
     }
   }

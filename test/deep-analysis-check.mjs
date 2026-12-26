@@ -131,7 +131,7 @@ async function testSuccessLifecycle() {
       const id = started.analysis.id
       check('start returns quickly with running analysis and started=true', started.started === true && started.analysis.status === 'running' && /^d_[0-9a-z]{10}$/.test(id), JSON.stringify(started.analysis).slice(0, 200))
       check('running view carries contract fields', started.analysis.personId === fixture.person.id && eq(started.analysis.target, { kind: 'person' }) && started.analysis.focus === 'all' && eq(started.analysis.trigger, { kind: 'manual' }) && started.analysis.stale === false && started.analysis.result === null && started.analysis.error === null)
-      check('running view carries route/session/evidence/budget/progress', eq(started.analysis.model, { provider: 'deepseek', model: 'deepseek-v4.1-flash' }) && started.analysis.sessionId === `deep_${id.slice(2)}` && started.analysis.promptVersion === 1 && started.analysis.evidence.hash === snapshot.hash && started.analysis.evidence.recordCount === 3 && started.analysis.evidence.eventCount === 3 && started.analysis.evidence.sources.length === 6 && eq(started.analysis.budget, { maxSteps: 6, maxToolCalls: 10, timeLimitMs: 120000, maxOutputTokens: 8000 }) && started.analysis.progress.steps === 0 && started.analysis.progress.toolCalls === 0 && started.analysis.progress.maxSteps === 6 && started.analysis.progress.maxToolCalls === 10 && started.analysis.progress.timeLimitMs === 120000 && started.analysis.progress.softWarnMs === 90000, JSON.stringify(started.analysis.progress))
+      check('running view carries route/session/evidence/budget/progress', eq(started.analysis.model, { provider: 'deepseek', model: 'deepseek-v4.1-flash' }) && started.analysis.sessionId === `deep_${id.slice(2)}` && started.analysis.promptVersion === 1 && started.analysis.evidence.hash === snapshot.hash && started.analysis.evidence.recordCount === 3 && started.analysis.evidence.eventCount === 3 && started.analysis.evidence.sources.length === 6 && eq(started.analysis.budget, { maxSteps: 6, maxToolCalls: 10, timeLimitMs: 120000, maxOutputTokens: 24000 }) && started.analysis.progress.steps === 0 && started.analysis.progress.toolCalls === 0 && started.analysis.progress.maxSteps === 6 && started.analysis.progress.maxToolCalls === 10 && started.analysis.progress.timeLimitMs === 120000 && started.analysis.progress.softWarnMs === 90000, JSON.stringify(started.analysis.progress))
       check('trace starts with the snapshot entry', started.analysis.trace.length === 1 && started.analysis.trace[0].type === 'snapshot' && started.analysis.trace[0].summary === '记录 3 条 · 记忆 3 条' && DATE_TIME.test(started.analysis.trace[0].at))
 
       // Active view after step 1 pre-step (waiting on model/tool gate).
@@ -174,7 +174,7 @@ async function testSuccessLifecycle() {
 
       // Side-session setup + tool isolation + system prompt registration.
       const record = agents.created[0]
-      check('one independent side session was created', agents.created.length === 1 && record.sessionId === `deep_${id.slice(2)}` && eq(record.meta, { origin: 'side' }) && eq(record.agentOptions, { provider: 'deepseek', model: 'deepseek-v4.1-flash', maxTokens: 8000 }))
+      check('one independent side session was created', agents.created.length === 1 && record.sessionId === `deep_${id.slice(2)}` && eq(record.meta, { origin: 'side' }) && eq(record.agentOptions, { provider: 'deepseek', model: 'deepseek-v4.1-flash', maxTokens: 24000, reasoningEffort: 'low' }))
       check('inherited tools removed via restrict({allow:[]})', record.restrictions.length === 1 && eq(record.restrictions[0], { allow: [] }))
       check('exactly the six deep tools were registered', eq(record.registered.map((definition) => definition.name), ['deep_overview', 'deep_list_records', 'deep_get_record', 'deep_search_memory', 'deep_trends', 'submit_deep_analysis']))
       check('guard allowlist permits deep tools and denies everything else', record.guards.length === 1 && record.guards[0]({ name: 'deep_overview' }) === undefined && record.guards[0]({ name: 'submit_deep_analysis' }) === undefined && typeof record.guards[0]({ name: 'health_add_daily_record' }) === 'string' && record.guards[0]({ name: 'run_code' }).includes('run_code'))
@@ -741,11 +741,13 @@ async function testStaleFlows() {
 async function testConfigAndAvailability() {
   console.log('manager: config bounds / availability / concurrency / setup failures')
   const defaults = resolveDeepConfig({})
-  check('default config matches plan values', eq(defaults, { enabled: true, provider: '', model: '', maxSteps: 6, maxToolCalls: 10, timeLimitMs: 120000, softWarnMs: 90000, toolTimeoutMs: 15000, maxToolOutputChars: 6000, maxToolOutputCharsTotal: 40000, maxOutputTokens: 8000, maxRetained: 10, maxConcurrentRuns: 2 }), JSON.stringify(defaults))
-  const bad = resolveDeepConfig({ deepAnalysis: { enabled: false, maxSteps: 1, maxToolCalls: 999, timeLimitMs: 1000, softWarnMs: 999999, toolTimeoutMs: 1, maxToolOutputChars: 1, maxToolOutputCharsTotal: 1, maxOutputTokens: 1, maxRetained: 0, maxConcurrentRuns: 99, provider: '  p  ', model: '  m  ' } })
-  check('invalid config values fall back to defaults; strings trimmed', bad.enabled === false && bad.provider === 'p' && bad.model === 'm' && bad.maxSteps === 6 && bad.maxToolCalls === 10 && bad.timeLimitMs === 120000 && bad.softWarnMs === 90000 && bad.toolTimeoutMs === 15000 && bad.maxToolOutputChars === 6000 && bad.maxToolOutputCharsTotal === 40000 && bad.maxOutputTokens === 8000 && bad.maxRetained === 10 && bad.maxConcurrentRuns === 2, JSON.stringify(bad))
-  const custom = resolveDeepConfig({ deepAnalysis: { maxSteps: 8, maxToolCalls: 12, timeLimitMs: 60000, softWarnMs: 45000, toolTimeoutMs: 5000, maxToolOutputChars: 3000, maxToolOutputCharsTotal: 8000, maxOutputTokens: 4000, maxRetained: 5, maxConcurrentRuns: 3 } })
-  check('valid custom config values are honored', custom.maxSteps === 8 && custom.maxToolCalls === 12 && custom.timeLimitMs === 60000 && custom.softWarnMs === 45000 && custom.toolTimeoutMs === 5000 && custom.maxToolOutputChars === 3000 && custom.maxToolOutputCharsTotal === 8000 && custom.maxOutputTokens === 4000 && custom.maxRetained === 5 && custom.maxConcurrentRuns === 3)
+  check('default config matches plan values', eq(defaults, { enabled: true, provider: '', model: '', maxSteps: 6, maxToolCalls: 10, timeLimitMs: 120000, softWarnMs: 90000, toolTimeoutMs: 15000, maxToolOutputChars: 6000, maxToolOutputCharsTotal: 40000, maxOutputTokens: 24000, reasoningEffort: 'low', maxRetained: 10, maxConcurrentRuns: 2 }), JSON.stringify(defaults))
+  const bad = resolveDeepConfig({ deepAnalysis: { enabled: false, maxSteps: 1, maxToolCalls: 999, timeLimitMs: 1000, softWarnMs: 999999, toolTimeoutMs: 1, maxToolOutputChars: 1, maxToolOutputCharsTotal: 1, maxOutputTokens: 1, reasoningEffort: 'bad value!', maxRetained: 0, maxConcurrentRuns: 99, provider: '  p  ', model: '  m  ' } })
+  check('invalid config values fall back to defaults; strings trimmed', bad.enabled === false && bad.provider === 'p' && bad.model === 'm' && bad.maxSteps === 6 && bad.maxToolCalls === 10 && bad.timeLimitMs === 120000 && bad.softWarnMs === 90000 && bad.toolTimeoutMs === 15000 && bad.maxToolOutputChars === 6000 && bad.maxToolOutputCharsTotal === 40000 && bad.maxOutputTokens === 24000 && bad.reasoningEffort === 'low' && bad.maxRetained === 10 && bad.maxConcurrentRuns === 2, JSON.stringify(bad))
+  const custom = resolveDeepConfig({ deepAnalysis: { maxSteps: 8, maxToolCalls: 12, timeLimitMs: 60000, softWarnMs: 45000, toolTimeoutMs: 5000, maxToolOutputChars: 3000, maxToolOutputCharsTotal: 8000, maxOutputTokens: 4000, reasoningEffort: ' high ', maxRetained: 5, maxConcurrentRuns: 3 } })
+  check('valid custom config values are honored', custom.maxSteps === 8 && custom.maxToolCalls === 12 && custom.timeLimitMs === 60000 && custom.softWarnMs === 45000 && custom.toolTimeoutMs === 5000 && custom.maxToolOutputChars === 3000 && custom.maxToolOutputCharsTotal === 8000 && custom.maxOutputTokens === 4000 && custom.reasoningEffort === 'high' && custom.maxRetained === 5 && custom.maxConcurrentRuns === 3, JSON.stringify(custom))
+  const adapterDefault = resolveDeepConfig({ deepAnalysis: { reasoningEffort: '' } })
+  check('empty reasoningEffort follows the adapter default; large output budgets are accepted', adapterDefault.reasoningEffort === '' && resolveDeepConfig({ deepAnalysis: { maxOutputTokens: 64000 } }).maxOutputTokens === 64000 && resolveDeepConfig({ deepAnalysis: { maxOutputTokens: 64001 } }).maxOutputTokens === 24000, JSON.stringify(adapterDefault))
   const clamped = resolveDeepConfig({ deepAnalysis: { timeLimitMs: 30000, softWarnMs: 90000, maxToolOutputChars: 10000, maxToolOutputCharsTotal: 4000 } })
   check('soft warn clamps to time limit; total output budget never below single-call budget', clamped.softWarnMs === 30000 && clamped.maxToolOutputCharsTotal === 10000, JSON.stringify({ softWarnMs: clamped.softWarnMs, total: clamped.maxToolOutputCharsTotal }))
 
@@ -801,7 +803,7 @@ async function testConfigAndAvailability() {
       const { manager, agents } = makeManager(fixture, {
         inference,
         advisor: unusedAdvisor,
-        config: { provider: 'custom-provider', model: 'custom-model', maxOutputTokens: 4000, timeLimitMs: 60000 },
+        config: { provider: 'custom-provider', model: 'custom-model', maxOutputTokens: 4000, reasoningEffort: 'high', timeLimitMs: 60000 },
         behaviorFor: () => ({ step: () => 'hang' }),
       })
       try {
@@ -809,7 +811,7 @@ async function testConfigAndAvailability() {
         check('configured provider/model exposes state.model without calling advisor', eq(state.model, { provider: 'custom-provider', model: 'custom-model' }) && unusedAdvisor.calls === 0 && state.available === true)
         const started = await manager.start(fixture.person.id)
         await waitAgent(() => agents.created[0]?.messages?.length === 1, 'custom route agent started')
-        check('configured provider/model passed to agents.create + maxOutputTokens applied', eq(agents.created[0].options.agentOptions, { provider: 'custom-provider', model: 'custom-model', maxTokens: 4000 }) && started.analysis.budget.timeLimitMs === 60000 && started.analysis.progress.softWarnMs === 60000)
+        check('configured provider/model passed to agents.create + maxOutputTokens and reasoningEffort applied', eq(agents.created[0].options.agentOptions, { provider: 'custom-provider', model: 'custom-model', maxTokens: 4000, reasoningEffort: 'high' }) && started.analysis.budget.timeLimitMs === 60000 && started.analysis.progress.softWarnMs === 60000)
         await manager.cancel(fixture.person.id, started.analysis.id)
       } finally {
         await manager.dispose()

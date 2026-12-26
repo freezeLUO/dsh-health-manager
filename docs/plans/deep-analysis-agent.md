@@ -1,6 +1,6 @@
 # 深度分析（Agent 模式）产品与技术方案
 
-> 状态：已实现（2026-12-26，`v0.4.0` 待安装/发布；自动化测试全部通过）
+> 状态：已实现并完成真实安装联调（2026-12-26，`v0.4.1`；自动化测试与真实模型/界面联调均通过）
 > 基线：`dsh-plugin-health-manager@0.3.2`，DSH `0.3.0-rc.5`，`desktop` profile
 > 配套视觉稿：[deep-analysis-mockup.html](./deep-analysis-mockup.html)（静态示例，非真实医疗建议；支持 `?view=done|running|empty` 切换状态）
 > 关联计划：[long-term-health-memory.md](./long-term-health-memory.md)
@@ -409,7 +409,7 @@ export function computeDeepSuggestion({ hypothesesState, records, events, alerts
 const handle = await agents.create({
   sessionId: `deep_${run.id.slice(2)}`,          // 实现时验证 SessionId 格式；带 deep_ 前缀便于识别
   meta: { origin: 'side' },                      // 独立、非子对话；Phase 0 验证工作区/会话列表可见性
-  agentOptions: { provider, model, maxTokens: cfg.maxOutputTokens },
+  agentOptions: { provider, model, maxTokens: cfg.maxOutputTokens, reasoningEffort: cfg.reasoningEffort || undefined },
   setup: (agentCtx, agent) => {
     // 1) 移除所有继承工具；2) 注册本 run 专属只读工具 + submit 工具
     agentCtx.tools.restrict({ allow: [] })
@@ -606,7 +606,8 @@ await handle.agent.whenIdle()
 | 单工具超时 | 15s（`toolTimeoutMs`） | 工具执行用 `Promise.race`/AbortSignal；超时返回工具错误文本，不写任何状态 | 模型收到工具超时错误，可继续或提交；总时限仍生效 |
 | 单次工具输出 | 6000 字符（`maxToolOutputChars`） | 工具结果裁剪，附 `truncated` 与续读信息 | 模型决定继续读取或提交 |
 | 工具输出总量 | 40000 字符（`maxToolOutputCharsTotal`） | 累计计数；超限后读工具返回“输出预算已用尽，请提交”错误 | 促使其提交；否则步数/时间终止 |
-| 模型单次输出 token | 8000（`maxOutputTokens`） | `agentOptions.maxTokens`；依据现有建议 12000 上限与深析 JSON 体量，可配 | 截断导致 submit 失败/无 submit → 明确错误 |
+| 模型单次输出 token | 24000（`maxOutputTokens`，可配 1000–64000） | `agentOptions.maxTokens`；给推理模型的内部思考与 submit 参数留足空间 | 截断导致 submit 失败/无 submit → 明确错误（真实联调后由 8000 上调） |
+| 推理强度 | `low`（`reasoningEffort`，可配 `off/low/high/max` 或 `''` 跟随适配器） | `agentOptions.reasoningEffort`；控制耗时并避免长思考耗尽输出预算 | 无效强度校验失败时按错误处理，可配置调整 |
 | 并发 | 每成员 1；全局 2（`maxConcurrentRuns`） | manager 内存锁；start 时若同成员已有运行则返回现有 run；全局满则 429 友好提示 | UI 提示稍后再试/打开当前运行 |
 | 结果保留 | 每成员 10 份（`maxRetained`） | 成功保存后裁剪最旧非运行记录 | 旧结果文件删除（index 同步） |
 
@@ -735,7 +736,8 @@ await handle.agent.whenIdle()
       toolTimeoutMs: 15000
       maxToolOutputChars: 6000
       maxToolOutputCharsTotal: 40000
-      maxOutputTokens: 8000
+      maxOutputTokens: 24000
+      reasoningEffort: low
       maxRetained: 10
       maxConcurrentRuns: 2
 ```
@@ -858,11 +860,35 @@ await handle.agent.whenIdle()
 
 按本方案完成实现，零新增 npm 依赖；实际落地与评审稿的差异/补充如下：
 
-- **文件**：新增 `host/deep-store.js`、`host/deep-snapshot.js`、`host/deep-validate.js`、`host/deep-tools.js`、`host/deep-analysis.js`；集成 `host/api.js`、`index.js`、`cordis.patch.yml`、`client.js`、`README.md`、`package.json`（`0.4.0`）。
+- **文件**：新增 `host/deep-store.js`、`host/deep-snapshot.js`、`host/deep-validate.js`、`host/deep-tools.js`、`host/deep-analysis.js`；集成 `host/api.js`、`index.js`、`cordis.patch.yml`、`client.js`、`README.md`、`package.json`（`0.4.1`）。
 - **API 补充**：`deepAnalysis.state` 额外返回 `model: { provider, model } | null`（深度分析实际路由）；`history` 含当前 `running` 摘要，`latest` 仅最新终态（`done`/`error`/`cancelled`）；`deepAnalysis.start` 同成员复用活动 run，`!force` 且同 target+hash 的 done 结果复用，`force:true` 强制新跑；`delete` 返回 `{ deleted: true }`。
 - **错误码**：`DEEP_TIMEOUT`、`DEEP_STEP_LIMIT`、`DEEP_TOOL_LIMIT`、`DEEP_NO_RESULT`、`DEEP_VALIDATION_FAILED`、`MODEL_NO_TOOL_CALL`、`DEEP_MODEL_UNAVAILABLE`、`DEEP_AGENTS_UNAVAILABLE`、`DEEP_AGENT_ERROR`、`DEEP_UNLOADED`、`DEEP_INTERRUPTED`、`DEEP_BUSY`。前端的 `deepErrorInfo` 已映射并提供重试。
 - **工具契约**：`maxToolCalls` 只统计 5 个只读工具（`submit_deep_analysis` 不计入，且只读/输出预算耗尽后仍可提交）；`adviceEvidence` 键为点号形式 `risks.0`、`systems.0`、`trend.0`；每个唯一 `eventId` 生成一条 `citations`。
 - **删除联动**：`record.delete` / `memory.delete` 调用 `purgeForEvidence` 清理目标/引用相关结果；其余因哈希变化标记过期；`memory.update` 不清理，仅过期；`person.delete` 先取消活动 run 再级联删目录。
 - **界面实现**：在 `client.js` 新增第 6 个「深度分析」tab、入口按钮、升级条、确认框、运行进度（三阶段 + 时间环 + 实时工具活动 + 两步停止）、结果页（摘要/风险分层/证据→结论关系图+列表/证据详情/时间线/12 系统矩阵/假设/建议/过程折叠）、历史抽屉、过期/错误/取消/不可用/空状态；支持桌面双列与窄屏堆叠列表；无 dangerouslySetInnerHTML、仅内联 SVG 与主题 token。
 - **验收测试**：新增 `test/deep-core-check.mjs`（125 项）、`test/deep-tools-check.mjs`（75 项）、`test/deep-analysis-check.mjs`（168 项，fake Agent + HTTP API 集成）、`test/deep-ui-check.mjs`（跨层契约：真实 Host 快照 + 校验结果驱动真实 `client.js` 深度组件渲染）；全部现有回归（selftest / memory / inference / llm-retry / integration / render-check / extract-batch）通过；`node --check client.js` 通过。
-- **边界说明**：自动化全部使用桩 Agent / 桩 React，不调用真实模型；真实 DSH 会话与模型工具调用需安装 `v0.4.0` 后在 DSH 中重启/重载并手动点击一次确认（确认框会显示实际模型与调用开销）。`deepAnalysis.state` 的 `model`/错误码及界面行为以本节为准。
+- **边界说明**：自动化全部使用桩 Agent / 桩 React，不调用真实模型；真实 DSH 会话与模型调用已于 2026-12-26 在桌面 profile 实测（见下节）。`deepAnalysis.state` 的 `model`/错误码及界面行为以本节为准。
+
+---
+
+## 11. 真实安装联调记录与修复（2026-12-26）
+
+### 11.1 安装与首次真实运行
+
+- 通过 plugin manager 将 profile 依赖从 `0.3.2` 升级到 `0.4.0`，HMR 即时重载 Host 插件与 `client.js`（`include:health-manager` 为 `active`，未重启 DSH 进程）。在真实 DSH Web 网关使用浏览器会话认证访问 `/health-manager/api`；创建临时合成成员（2 条体检记录 + 3 条记忆）进行验证，不触碰真实成员资料。
+- 首次真实运行（默认 `maxOutputTokens: 8000`、未指定推理强度）：模型正确调用 3 个 + 2 个只读工具，第 3 步产出 19,427 字符内部思考并耗尽 8000 输出 token，轮次以 `reason: max-tokens` 结束且未发出 `submit_deep_analysis` → `DEEP_NO_RESULT`。说明“桩 Agent 全绿”无法覆盖真实推理模型的输出预算问题。
+
+### 11.2 修复（v0.4.1）
+
+- `DEEP_ANALYSIS_DEFAULTS.reasoningEffort = 'low'`，`resolveDeepConfig` 规范化可选值（`''` 表示跟随模型适配器默认），`agents.create` 的 `agentOptions` 显式传入 `reasoningEffort`。
+- `maxOutputTokens` 默认由 8000 提至 24000，可配范围扩至 1000–64000；`cordis.patch.yml` / README 同步。
+- 系统提示与用户提示明确“输出 token 同时覆盖内部思考与 submit 参数”，要求简洁推理、尽早提交；`DEEP_NO_RESULT` 文案补充输出耗尽的可能原因。
+- 版本号提升为 `0.4.1`（`0.4.0` 未推送/未发布）。
+
+### 11.3 修复后验收
+
+- **真实模型 API 运行**：3 步 / 5 次只读检索 / 49.7 秒完成（最终步 8320 输出 token，含思考与提交），`validation.ok`，5 条假设、5 条引用、12 个建议路径全覆盖；`trace` 记录快照、两步工具调用与校验通过的提交；会话日志显示 `reasoningEffort: low`、`maxTokens: 24000`，退出原因为 `hook/deep-submitted`。
+- **现场生命周期检查（15/15）**：`state` 历史排序与摘要字段、同证据复用（`started:false`）、新增日常记录后标记 stale 且保留旧结果、`force` 重跑、真实运行中取消得到 `cancelled` 且无结果无错误、删除单条历史、`deep-analysis/` 存档与去标识化、深度分析不写 `health.json`、删除成员目录级联清理；仅保留真实成员且内容未变。
+- **真实 Web 界面（headless Edge 载入现有 DSH Web GUI，注入测试会话 Cookie）**：健康管理侧栏/6 个 tab 可见；选中临时成员进入「深度分析」空状态 → 确认框（成员、范围、模型、预算、只读/非诊断说明）→ 运行页（实时活动、步数/检索/用时计数、两步停止入口）→ 完成页。实际 4 步 / 7 次只读检索 / 88 秒，页面显示总体风险分层、4 条假设/4 个关注系统、证据覆盖 5 条、证据→结论关系图、证据详情（原文/来源/被引用位置）、证据时间线、12 系统矩阵、假设展开、建议引用、分析过程折叠；浏览器全程无 console/page error，无异常抛出。首屏空状态、确认框、运行中与完成页截图均核对。
+- **已确认的 beta 边界**：真实会话的工具 schema 中除 6 个深度工具外仍出现 `cua_run_code`（见 README 已知限制）；`tools.restrict({allow:[]})` 已移除其它继承工具。用户确认当前测试版先接受该边界，后续收紧。
+- **环境清理**：临时成员、临时脚本、测试 Cookie、headless Edge 配置与截图均在测试后删除/关闭；真实成员的 `health.json` 与既有分析未触碰。

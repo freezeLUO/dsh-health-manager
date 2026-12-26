@@ -49,8 +49,11 @@
           maxToolOutputChars: 6000
           # 单次分析累计工具输出上限（字符）
           maxToolOutputCharsTotal: 40000
-          # 每次模型请求的最大输出 token
-          maxOutputTokens: 8000
+          # 每次模型请求的最大输出 token（含内部思考与 submit 参数）；默认给推理模型留足空间
+          maxOutputTokens: 24000
+          # 深度分析会话的推理强度；可选 off / low / high / max（随模型支持而定），
+          # 留空字符串表示跟随模型适配器默认。默认 low 以控制耗时并避免思考耗尽输出预算
+          reasoningEffort: low
           # 每名成员保留的深度分析记录数
           maxRetained: 10
           # 全局同时运行的分析数上限
