@@ -33,7 +33,7 @@ body:
     attributes:
       label: DSH 版本
       description: DeepSeek Harness 的版本号，可在 DSH 的版本信息或安装记录中查看。
-      placeholder: 例如 0.3.0-rc.5
+      placeholder: 例如 0.4.0-rc.1
     validations:
       required: true
 

@@ -54,7 +54,7 @@
 
 ### 环境要求
 
-- **DeepSeek Harness** `^0.3.0-rc.5`（已在 `0.3.0-rc.5` 的 desktop profile 上完成真实联调）
+- **DeepSeek Harness** `^0.4.0-rc.1`（已在 `0.4.0-rc.1` 的 desktop profile 上完成加载验证）
 - **Node.js** >= 22 与 **pnpm**
 - 完整界面需要 DSH Web GUI；体检报告识别需要可用的多模态模型；深度分析需要支持工具调用的模型
 - 模型、语音与 agents 服务默认跟随 DSH 当前配置，无需在插件里另外填写 API Key
@@ -63,10 +63,10 @@
 
 ```sh
 # 1）从 GitHub 标签安装（推荐；本机 profile 为 desktop）
-dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.5.1'
+dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.5.2'
 
 # 公开仓库也可使用简写
-dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.5.1
+dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.5.2
 ```
 
 从本地目录安装：
@@ -76,7 +76,7 @@ pnpm install   # 安装插件依赖（含内置 PDF 渲染引擎 @hyzyla/pdfium�
 dsh plugin --profile desktop add <本目录的绝对路径>
 ```
 
-把 `desktop` 换成实际 profile 名（如 `web`）。也可以在 DSH Web UI 的插件管理面板中安装本地目录，或[下载 Release](https://github.com/freezeLUO/dsh-health-manager/releases/latest) 中的 `dsh-plugin-health-manager-0.5.1.tgz` 后安装。卸载：
+把 `desktop` 换成实际 profile 名（如 `web`）。也可以在 DSH Web UI 的插件管理面板中安装本地目录，或[下载 Release](https://github.com/freezeLUO/dsh-health-manager/releases/latest) 中的 `dsh-plugin-health-manager-0.5.2.tgz` 后安装。卸载：
 
 ```sh
 dsh plugin --profile desktop remove dsh-plugin-health-manager
@@ -156,7 +156,7 @@ dsh plugin --profile desktop remove dsh-plugin-health-manager
 #### 只读与安全边界
 
 - **只读工具**：深度 Agent 只装配 5 个快照绑定的只读查询工具（`deep_overview`、`deep_list_records`、`deep_get_record`、`deep_search_memory`、`deep_trends`）和 1 个结果提交工具 `submit_deep_analysis`；`agentCtx.tools.restrict({ allow: [] })` 会移除继承的写库、文件、Shell、Web 等工具，并额外注册工具 guard 仅放行上述 6 个名称。工具服务端绑定当前成员，不能查询其他成员。
-  - **beta 已知限制**：在当前 DSH `0.3.0-rc.5` 下，若 profile 启用了 CUA，CUA 提供方仍会向会话工具 schema 注入 `cua_run_code`（其子作用域注册不受 `tools.restrict` 影响）。这是当前 beta 未完全收紧的边界，计划在后续版本改为彻底不注入；在此之前请勿把它当作对抗不可信输入的强隔离。
+  - **beta 已知限制**：在当前 DSH `0.4.0-rc.1` 下，若 profile 启用了 CUA，CUA 提供方仍会向会话工具 schema 注入 `cua_run_code`（其子作用域注册不受 `tools.restrict` 影响）。这是当前 beta 未完全收紧的边界，计划在后续版本改为彻底不注入；在此之前请勿把它当作对抗不可信输入的强隔离。
 - **冻结证据快照**：分析开始时生成去标识化（成员姓名→“成员”）的证据快照；本次运行的工具只读取该快照，结果用快照哈希判断是否过期。分析期间新增数据不会导致引用漂移。
 - **强制预算**：DSH agent loop 本身没有内置步数预算，插件通过 `agent/pre-step` 监听、工具计数、墙钟定时器与 `agent.cancel()` 强制限制；默认安全上限为 **30 步 / 80 次只读工具调用 / 30 分钟**（单次工具输出 8000 字符、累计 160000 字符），超限结果不保存为有效结论。提示词明确这些是安全护栏而非目标，通常 3–8 步即可完成；避免模型为了用满预算而低效循环。每次模型请求默认 `maxOutputTokens: 24000`、`reasoningEffort: low`，避免推理模型的内部思考先耗尽输出预算而无法提交。
 - **后台低优先级慢跑**：第一个模型步骤在确认后立即开始；后续步骤之间默认停顿 `stepPacingMs`（1.2 秒）。如果启动下一步时 `ctx.agents.list()` 显示还有其它 DSH Agent 正在运行（前台对话、子代理、侧边会话等），深度分析会让行，等待前台空闲 `foregroundQuietMs`（1.5 秒）后再继续；每个步骤最多让行 `foregroundYieldMaxMs`（30 秒），避免无限饿死。前台一直忙碌时最多等待 30 秒后仍会继续推进；空闲时不会额外等待。等待期间停止/取消/超时以约 200ms 切片及时响应，等待时间计入 30 分钟墙钟。`cooperateWithForeground: false` 可关闭让行，`stepPacingMs: 0` 可关闭步骤停顿。前端运行中轮询为 2 秒（隐藏页约 6 秒），离开「深度分析」tab 或切换成员不会停止后台运行。
@@ -268,7 +268,8 @@ node test/integration-check.mjs  # Host：多成员记忆、推理与工具注�
 
 | 版本 | 日期 | 亮点 |
 |---|---|---|
-| **v0.5.1** | 2026-12-27 | 修复冷启动后 HTTP 405、健康工具未注册的问题 |
+| **v0.5.2** | 2026-12-27 | 适配 DSH 0.4：`engines.dsh` 更新为 `^0.4.0-rc.1` |
+| v0.5.1 | 2026-12-27 | 修复冷启动后 HTTP 405、健康工具未注册的问题 |
 | v0.5.0 | 2026-12-26 | 深度分析预算放宽至 30 步 / 80 次只读检索 / 30 分钟；低优先级后台慢跑与前台让行 |
 | v0.4.1 | 2026-12-26 | 深度分析（Agent 模式）：只读 side 会话、严格校验、证据可视化结果页 |
 | v0.3.2 | 2026-12-25 | 内置 PDFium 全页识别；自动建议生成与重试修复 |

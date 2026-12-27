@@ -56,7 +56,7 @@ A **local-first plugin** for managing your own and your family's health inside [
 
 ### Requirements
 
-- **DeepSeek Harness** `^0.3.0-rc.5` (end-to-end tested on the `0.3.0-rc.5` desktop profile)
+- **DeepSeek Harness** `^0.4.0-rc.1` (load-verified on the `0.4.0-rc.1` desktop profile)
 - **Node.js** >= 22 and **pnpm**
 - The full interface requires the DSH Web GUI; checkup report recognition requires an available multimodal model; deep analysis requires a model that supports tool calling
 - Models, voice, and agents services follow the current DSH configuration by default; no separate API key needs to be entered in the plugin
@@ -65,10 +65,10 @@ A **local-first plugin** for managing your own and your family's health inside [
 
 ```sh
 # 1) Install from a GitHub tag (recommended; the local profile is desktop)
-dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.5.1'
+dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.5.2'
 
 # Public repositories can also use the shorthand
-dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.5.1
+dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.5.2
 ```
 
 From a local directory:
@@ -78,7 +78,7 @@ pnpm install   # install plugin dependencies (including the bundled PDF renderin
 dsh plugin --profile desktop add <absolute path to this directory>
 ```
 
-Replace `desktop` with your actual profile name (such as `web`). You can also install from a local directory in the plugin management panel of the DSH Web UI, or [download a Release](https://github.com/freezeLUO/dsh-health-manager/releases/latest) and install its `dsh-plugin-health-manager-0.5.1.tgz`. To uninstall:
+Replace `desktop` with your actual profile name (such as `web`). You can also install from a local directory in the plugin management panel of the DSH Web UI, or [download a Release](https://github.com/freezeLUO/dsh-health-manager/releases/latest) and install its `dsh-plugin-health-manager-0.5.2.tgz`. To uninstall:
 
 ```sh
 dsh plugin --profile desktop remove dsh-plugin-health-manager
@@ -158,7 +158,7 @@ Quick results such as **Possible health concerns** and **Health advice** continu
 #### Read-only and safety boundaries
 
 - **Read-only tools**: The deep analysis Agent is given only 5 snapshot-bound read-only query tools (`deep_overview`, `deep_list_records`, `deep_get_record`, `deep_search_memory`, `deep_trends`) and 1 result-submission tool, `submit_deep_analysis`; `agentCtx.tools.restrict({ allow: [] })` removes inherited tools for writing to the store, files, Shell, Web, etc., and an extra tool guard allows only the 6 names above. Tools are bound server-side to the current member and cannot query other members.
-  - **Known beta limitation**: On the current DSH `0.3.0-rc.5`, if the profile has CUA enabled, the CUA provider still injects `cua_run_code` into the session tool schema (its child-scope registration is not affected by `tools.restrict`). This is a boundary that is not yet fully closed in the current beta; a later version plans to stop the injection entirely. Until then, do not treat it as strong isolation against untrusted input.
+  - **Known beta limitation**: On the current DSH `0.4.0-rc.1`, if the profile has CUA enabled, the CUA provider still injects `cua_run_code` into the session tool schema (its child-scope registration is not affected by `tools.restrict`). This is a boundary that is not yet fully closed in the current beta; a later version plans to stop the injection entirely. Until then, do not treat it as strong isolation against untrusted input.
 - **Frozen evidence snapshot**: At the start of an analysis, a de-identified evidence snapshot is created (member name → "Member"); tools in that run read only from the snapshot, and the result uses the snapshot hash to determine whether it is outdated. Data added during the analysis does not cause citation drift.
 - **Enforced budget**: The DSH agent loop has no built-in step budget, so the plugin enforces limits through an `agent/pre-step` listener, tool counters, a wall-clock timer, and `agent.cancel()`. The default safety ceiling is **30 steps / 80 read-only tool calls / 30 minutes** (8,000 characters per tool output, 160,000 characters in total); a result that exceeds a limit is not saved as a valid conclusion. The prompt makes clear that these are guardrails, not targets; 3–8 steps are usually enough, and the model should not loop inefficiently just to use up the budget. Each model request defaults to `maxOutputTokens: 24000` and `reasoningEffort: low`, so a reasoning model's internal thinking does not exhaust the output budget before it can submit.
 - **Low-priority background pacing**: The first model step starts immediately after confirmation; subsequent steps pause for `stepPacingMs` (1.2 seconds) by default. If `ctx.agents.list()` shows other DSH Agents are running when the next step is about to start (foreground conversation, subagents, side sessions, etc.), deep analysis yields and waits until the foreground has been idle for `foregroundQuietMs` (1.5 seconds) before continuing; each step yields for at most `foregroundYieldMaxMs` (30 seconds) to avoid indefinite starvation. If the foreground stays busy, analysis still moves forward after waiting at most 30 seconds; when idle, there is no extra wait. During the wait, stop, cancel, and timeout are handled promptly in slices of about 200 ms, and waiting time counts toward the 30-minute wall clock. Setting `cooperateWithForeground: false` disables yielding, and `stepPacingMs: 0` disables the step pause. The frontend polls every 2 seconds while running (about every 6 seconds when the page is hidden); leaving the **Deep analysis** tab or switching members does not stop the background run.
@@ -270,7 +270,8 @@ The latest local self-check (2026-12-27): all 13 checks above passed with exit c
 
 | Version | Date | Highlights |
 |---|---|---|
-| **v0.5.1** | 2026-12-27 | Fixed HTTP 405 and missing health tools after a cold start |
+| **v0.5.2** | 2026-12-27 | DSH 0.4 compatibility: `engines.dsh` updated to `^0.4.0-rc.1` |
+| v0.5.1 | 2026-12-27 | Fixed HTTP 405 and missing health tools after a cold start |
 | v0.5.0 | 2026-12-26 | Deep analysis budgets raised to 30 steps / 80 read-only queries / 30 minutes; low-priority background pacing with yielding to foreground work |
 | v0.4.1 | 2026-12-26 | Deep analysis (Agent mode): read-only side session, strict validation, and an evidence-visualization results page |
 | v0.3.2 | 2026-12-25 | Built-in PDFium full-page recognition; automatic advice generation and retry fixes |

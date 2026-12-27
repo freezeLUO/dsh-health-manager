@@ -50,6 +50,16 @@ node test/integration-check.mjs
 - **热重载对照**：在 `0.3.0-rc.5` 中通过 `plugin_manager set_plugin` 关闭再启用（服务已就绪的热重载）后，路由恢复注册（未登录返回 `401` 而非 `405`），面板数据重新显示。
 - **真实 DSH 冷启动**：在隔离的临时 `DSH_HOME` 中用 `0.3.0-rc.5` web 模板创建 profile，安装 `0.5.1` 后全新启动进程；带 token 登录 Cookie 的 `POST /health-manager/api`（`action: "state"`）返回 `200` 与现有成员数据，未登录返回 `401`（不再是 `405`）。测试用临时 profile、进程与日志已清理。
 
+## DSH 0.4 兼容性验证（2026-12-27，v0.5.2）
+
+- **环境**：Windows desktop profile，DSH `0.4.0-rc.1`，Node `v22.20.0`。
+- **版本门禁**：0.5.1 的 `engines.dsh: ^0.3.0-rc.5` 被判定 `incompatible-version`；0.5.2 改为 `^0.4.0-rc.1` 后重新打包为 `dsh-plugin-health-manager-0.5.2.tgz`。
+- **真实安装与激活**：在 desktop profile 安装 0.5.2（`plugin_manager install_bundle`，`stage=enable`、`application=applied`、无 warnings）；`list_bundles` 显示版本 `0.5.2`、`enabled: true`、无 `error`，`rows` 含 `health-manager`；`list_plugins` 显示 `include:health-manager` 为 `enabled: true`、`fiberPhase: active`。
+- **接口核对**：对照 DSH `0.4.0-rc.1` 安装包自带的升级指南（最高到 `v0.4.0-alpha.3`，之后没有条目）与实际包源码，插件使用的 Agent / tools / LLM / attachments / webServer / speechController 与 Client `__ModuleLoader__` / slots 接口均保持兼容，无需改动业务代码。
+- **路由**：`GET` / `POST /health-manager/api` 未登录均返回 `401`（路由已注册，而非静态回退的 `405`）。
+- **自动化自检**：`pnpm test` 13 项全部通过。
+- **范围说明**：本轮未调用真实模型，未执行深度分析模型链路与浏览器 UI 交互；健康数据格式未改动。
+
 ## 真实环境联调记录（2026-12-26）
 
 在 DSH `0.3.0-rc.5` 桌面 profile（插件通过 bundle 热重载生效，模型 `opencode-go/deepseek-v4.1-flash`）上使用临时合成成员完成真实端到端验证，测试后已删除临时成员。真实成员的目录与数据未改动。

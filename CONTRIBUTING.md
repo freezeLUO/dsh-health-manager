@@ -15,7 +15,7 @@
 | --- | --- |
 | Node.js >= 22 | 见 `package.json` 的 `engines.node`；请使用 Node 22 或更高版本 |
 | pnpm | 依赖管理；仓库使用 `pnpm-lock.yaml`，请勿混用 npm / yarn 生成其他锁文件 |
-| DeepSeek Harness `^0.3.0-rc.5` | 仅在实际加载与联调插件时需要；多数自动化测试使用桩，不需要安装 DSH、真实模型或语音服务 |
+| DeepSeek Harness `^0.4.0-rc.1` | 仅在实际加载与联调插件时需要；多数自动化测试使用桩，不需要安装 DSH、真实模型或语音服务 |
 
 - 纯 JavaScript（ESM，`"type": "module"`），**没有构建 / 转译步骤**：Host 入口是 `index.js`，Client 模块是 `client.js`，Host 逻辑在 `host/`，直接改源码即可。
 - 唯一运行时依赖是 `@hyzyla/pdfium`（内置 PDFium WebAssembly，用于把 PDF 渲染成图片），无需另装 Poppler / Ghostscript。
@@ -119,7 +119,7 @@ CI（GitHub Actions，`.github/workflows/ci.yml`）会在推送到 `main` 与 Pu
 
 - **语言**：面向用户的界面文案、README 与文档以中文为主；代码注释、标识符与提交信息可使用英文或中文，与周边文件保持一致。修改插件名称、描述等元信息时，请同步更新 `locale/zh.json` 与 `locale/en.json`。
 - **格式**：无格式化 / 构建工具，沿用现有风格：2 空格缩进、单引号、行尾不加分号、ESM `import` / `export`（与 `host/*.js` 一致）。可用 `node --check <file>` 快速检查语法。
-- **兼容性**：仅使用 Node >= 22 与 DSH `^0.3.0-rc.5` 可用的 API；通过 `ctx.get` 读取可选 DSH 服务（`llm`、语音、`agents`、Web 服务等），服务缺失时应降级并给出说明，不要让插件整体崩溃（参考 `index.js` 与 README 的配置说明）。
+- **兼容性**：仅使用 Node >= 22 与 DSH `^0.4.0-rc.1` 可用的 API；通过 `ctx.get` 读取可选 DSH 服务（`llm`、语音、`agents`、Web 服务等），服务缺失时应降级并给出说明，不要让插件整体崩溃（参考 `index.js` 与 README 的配置说明）。
 - **数据与安全**：按成员隔离数据并校验成员 / 文件归属；新增 `health_*` 工具须明确副作用与参数校验；**不要扩大深度分析的只读工具白名单**（5 个只读查询工具 + 1 个 `submit_deep_analysis`），不要削弱工具 guard、成员绑定、冻结快照与提示注入防护；日志和错误信息不得泄露健康内容或密钥。
 - **界面**：延续现有组件与视觉变量（`--dsw-*` 等），保持中文文案简洁、准确；涉及健康风险与紧急度时，不得弱化急症提醒或给出诊断式措辞；保留医疗免责声明。
 - **测试**：沿用 `ok` / `FAIL` 输出与 `process.exitCode` 失败约定；测试只使用临时目录、合成数据与桩，不依赖外部网络、真实模型或真实成员数据。

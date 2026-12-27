@@ -2,6 +2,14 @@
 
 本项目的显著变更记录在此。每个版本的完整发布说明、安装包与校验值见 [GitHub Releases](https://github.com/freezeLUO/dsh-health-manager/releases)；版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.5.2] — 2026-12-27
+
+适配 DSH `0.4.0`。
+
+- 将 `engines.dsh` 从 `^0.3.0-rc.5` 更新为 `^0.4.0-rc.1`：接受 DSH `0.4.0-rc.1` 及后续 `0.4.x`（含 `0.4.0` 正式版），不再接受 `0.3.x`。
+- 对照 DSH `0.4.0-rc.1` 安装包自带的升级指南与实际包源码，核对插件使用的 Host / Client 接口：`ctx.agents.create()`、Agent 作用域（`tools.register` / `restrict` / `guard`、`systemPrompt.section`、`agent/pre-step`）、`llm.stream()` / `resolveModelInfo()`、`agentDefaultModel`、`attachments`、`webServer`、`speechController`，以及 `__ModuleLoader__` 与 `slots`（`main` / `sidebar.panellist`）均保持兼容，无需改动业务代码。
+- 在 DSH `0.4.0-rc.1` 的 desktop profile 上安装新包并验证插件正常加载，详见 [docs/verification.md](docs/verification.md)。
+
 ## [0.5.1] — 2026-12-27
 
 修复 DSH 冷启动后健康管理面板显示「无法连接插件服务：请求失败（HTTP 405）」、`health_*` 工具没有注册的问题。
@@ -56,8 +64,9 @@
 
 - 每人一份健康档案、多成员切换、体检报告导入与确认、日常健康记录、基于《长寿管理》框架的 AI 风险与建议、历史与趋势、聊天 `health_*` 工具。
 
-[0.5.0]: https://github.com/freezeLUO/dsh-health-manager/releases/tag/v0.5.0
+[0.5.2]: https://github.com/freezeLUO/dsh-health-manager/releases/tag/v0.5.2
 [0.5.1]: https://github.com/freezeLUO/dsh-health-manager/releases/tag/v0.5.1
+[0.5.0]: https://github.com/freezeLUO/dsh-health-manager/releases/tag/v0.5.0
 [0.4.1]: https://github.com/freezeLUO/dsh-health-manager/releases/tag/v0.4.1
 [0.3.2]: https://github.com/freezeLUO/dsh-health-manager/releases/tag/v0.3.2
 [0.3.1]: https://github.com/freezeLUO/dsh-health-manager/releases/tag/v0.3.1
