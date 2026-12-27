@@ -63,10 +63,10 @@
 
 ```sh
 # 1）从 GitHub 标签安装（推荐；本机 profile 为 desktop）
-dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.5.0'
+dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.5.1'
 
 # 公开仓库也可使用简写
-dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.5.0
+dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.5.1
 ```
 
 从本地目录安装：
@@ -76,7 +76,7 @@ pnpm install   # 安装插件依赖（含内置 PDF 渲染引擎 @hyzyla/pdfium�
 dsh plugin --profile desktop add <本目录的绝对路径>
 ```
 
-把 `desktop` 换成实际 profile 名（如 `web`）。也可以在 DSH Web UI 的插件管理面板中安装本地目录，或[下载 Release](https://github.com/freezeLUO/dsh-health-manager/releases/latest) 中的 `dsh-plugin-health-manager-0.5.0.tgz` 后安装。卸载：
+把 `desktop` 换成实际 profile 名（如 `web`）。也可以在 DSH Web UI 的插件管理面板中安装本地目录，或[下载 Release](https://github.com/freezeLUO/dsh-health-manager/releases/latest) 中的 `dsh-plugin-health-manager-0.5.1.tgz` 后安装。卸载：
 
 ```sh
 dsh plugin --profile desktop remove dsh-plugin-health-manager
@@ -245,8 +245,9 @@ dsh plugin --profile desktop remove dsh-plugin-health-manager
 自检（无需浏览器、不调用真实模型）：
 
 ```sh
-pnpm test                        # 依次运行以下 12 项检查（等价于 node test/run-all.mjs）
+pnpm test                        # 依次运行以下 13 项检查（等价于 node test/run-all.mjs）
 
+node test/activation-check.mjs   # Host：冷启动时等待 webServer / tools 就绪并注册路由与工具
 node test/selftest.mjs           # Host：指标计算、健康 JSON 读写、建议解析
 node test/render-check.mjs       # Client：用桩 React 渲染所有面板组件 + 文件校验/拖放测试
 node test/memory-selftest.mjs    # Host：长期记忆存储、检索、附件、导入接口
@@ -261,13 +262,14 @@ node test/deep-ui-check.mjs      # Client+Host 契约：真实校验结果渲染
 node test/integration-check.mjs  # Host：多成员记忆、推理与工具注册集成流程（桩模型）
 ```
 
-最近一次本地自检（2026-12-26）：以上 12 项全部以退出码 `0` 通过。真实 DSH + 真实模型环境下的联调记录见 **[docs/verification.md](docs/verification.md)**；参与贡献请先阅读 **[CONTRIBUTING.md](CONTRIBUTING.md)**。
+最近一次本地自检（2026-12-27）：以上 13 项全部以退出码 `0` 通过。真实 DSH + 真实模型环境下的联调记录见 **[docs/verification.md](docs/verification.md)**；参与贡献请先阅读 **[CONTRIBUTING.md](CONTRIBUTING.md)**。
 
 ## 版本与更新
 
 | 版本 | 日期 | 亮点 |
 |---|---|---|
-| **v0.5.0** | 2026-12-26 | 深度分析预算放宽至 30 步 / 80 次只读检索 / 30 分钟；低优先级后台慢跑与前台让行 |
+| **v0.5.1** | 2026-12-27 | 修复冷启动后 HTTP 405、健康工具未注册的问题 |
+| v0.5.0 | 2026-12-26 | 深度分析预算放宽至 30 步 / 80 次只读检索 / 30 分钟；低优先级后台慢跑与前台让行 |
 | v0.4.1 | 2026-12-26 | 深度分析（Agent 模式）：只读 side 会话、严格校验、证据可视化结果页 |
 | v0.3.2 | 2026-12-25 | 内置 PDFium 全页识别；自动建议生成与重试修复 |
 | v0.3.1 | 2026-12-24 | 长期健康记忆 + 实时急症规则 / 风险假设 |

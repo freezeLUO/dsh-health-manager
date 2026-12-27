@@ -65,10 +65,10 @@ A **local-first plugin** for managing your own and your family's health inside [
 
 ```sh
 # 1) Install from a GitHub tag (recommended; the local profile is desktop)
-dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.5.0'
+dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.5.1'
 
 # Public repositories can also use the shorthand
-dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.5.0
+dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.5.1
 ```
 
 From a local directory:
@@ -78,7 +78,7 @@ pnpm install   # install plugin dependencies (including the bundled PDF renderin
 dsh plugin --profile desktop add <absolute path to this directory>
 ```
 
-Replace `desktop` with your actual profile name (such as `web`). You can also install from a local directory in the plugin management panel of the DSH Web UI, or [download a Release](https://github.com/freezeLUO/dsh-health-manager/releases/latest) and install its `dsh-plugin-health-manager-0.5.0.tgz`. To uninstall:
+Replace `desktop` with your actual profile name (such as `web`). You can also install from a local directory in the plugin management panel of the DSH Web UI, or [download a Release](https://github.com/freezeLUO/dsh-health-manager/releases/latest) and install its `dsh-plugin-health-manager-0.5.1.tgz`. To uninstall:
 
 ```sh
 dsh plugin --profile desktop remove dsh-plugin-health-manager
@@ -247,8 +247,9 @@ Pure JavaScript (ESM), with no build step: the host entry is `index.js` and the 
 Self-checks (no browser required, no real model calls):
 
 ```sh
-pnpm test                        # runs the 12 checks below in order (equivalent to node test/run-all.mjs)
+pnpm test                        # runs the 13 checks below in order (equivalent to node test/run-all.mjs)
 
+node test/activation-check.mjs   # Host: wait for webServer / tools on a cold start, then register the route and tools
 node test/selftest.mjs           # Host: indicator calculations, health JSON read/write, advice parsing
 node test/render-check.mjs       # Client: render all panel components with a stub React + file validation/drag-and-drop tests
 node test/memory-selftest.mjs    # Host: long-term memory storage, search, attachments, import interface
@@ -263,13 +264,14 @@ node test/deep-ui-check.mjs      # Client + Host contract: render every deep ana
 node test/integration-check.mjs  # Host: multi-member memory, inference, and tool registration integration flow (stub model)
 ```
 
-The latest local self-check (2026-12-26): all 12 checks above passed with exit code `0`. For end-to-end verification records on a real DSH instance with real models, see **[docs/verification.md](docs/verification.md)**; before contributing, please read **[CONTRIBUTING.md](CONTRIBUTING.md)**.
+The latest local self-check (2026-12-27): all 13 checks above passed with exit code `0`. For end-to-end verification records on a real DSH instance with real models, see **[docs/verification.md](docs/verification.md)**; before contributing, please read **[CONTRIBUTING.md](CONTRIBUTING.md)**.
 
 ## Versions and updates
 
 | Version | Date | Highlights |
 |---|---|---|
-| **v0.5.0** | 2026-12-26 | Deep analysis budgets raised to 30 steps / 80 read-only queries / 30 minutes; low-priority background pacing with yielding to foreground work |
+| **v0.5.1** | 2026-12-27 | Fixed HTTP 405 and missing health tools after a cold start |
+| v0.5.0 | 2026-12-26 | Deep analysis budgets raised to 30 steps / 80 read-only queries / 30 minutes; low-priority background pacing with yielding to foreground work |
 | v0.4.1 | 2026-12-26 | Deep analysis (Agent mode): read-only side session, strict validation, and an evidence-visualization results page |
 | v0.3.2 | 2026-12-25 | Built-in PDFium full-page recognition; automatic advice generation and retry fixes |
 | v0.3.1 | 2026-12-24 | Long-term health memory + real-time emergency rules / risk hypotheses |

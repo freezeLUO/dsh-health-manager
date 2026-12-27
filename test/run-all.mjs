@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const CHECKS = [
+  'activation-check.mjs',
   'selftest.mjs',
   'render-check.mjs',
   'memory-selftest.mjs',

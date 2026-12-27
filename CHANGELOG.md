@@ -2,6 +2,13 @@
 
 本项目的显著变更记录在此。每个版本的完整发布说明、安装包与校验值见 [GitHub Releases](https://github.com/freezeLUO/dsh-health-manager/releases)；版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.5.1] — 2026-12-27
+
+修复 DSH 冷启动后健康管理面板显示「无法连接插件服务：请求失败（HTTP 405）」、`health_*` 工具没有注册的问题。
+
+- 宿主入口改用 `ctx.inject(['webServer'], ...)` 与 `ctx.inject(['tools'], ...)` 注册 API 路由和工具，等待可选服务真正进入 ACTIVE 后再注册，并在服务替换时自动重建。此前在冷启动阶段通过 `ctx.get()` 读取服务：HTTP 服务尚在监听启动（`LOADING`）时返回 `undefined`，注册被跳过且不会重试，POST `/health-manager/api` 因而落入静态资源回退路由并返回 405。热重载/安装时服务已就绪，所以只有重启后会暴露。
+- 新增 `test/activation-check.mjs`（已加入 `pnpm test`）：模拟 webServer 与 tools 晚于 `apply()` 激活，验证前缀路由、16 个工具与卸载清理。
+
 ## [0.5.0] — 2026-12-26
 
 深度分析：放宽安全预算，低优先级后台慢跑。
@@ -50,6 +57,7 @@
 - 每人一份健康档案、多成员切换、体检报告导入与确认、日常健康记录、基于《长寿管理》框架的 AI 风险与建议、历史与趋势、聊天 `health_*` 工具。
 
 [0.5.0]: https://github.com/freezeLUO/dsh-health-manager/releases/tag/v0.5.0
+[0.5.1]: https://github.com/freezeLUO/dsh-health-manager/releases/tag/v0.5.1
 [0.4.1]: https://github.com/freezeLUO/dsh-health-manager/releases/tag/v0.4.1
 [0.3.2]: https://github.com/freezeLUO/dsh-health-manager/releases/tag/v0.3.2
 [0.3.1]: https://github.com/freezeLUO/dsh-health-manager/releases/tag/v0.3.1

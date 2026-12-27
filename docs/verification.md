@@ -2,13 +2,14 @@
 
 本页记录自动化自检结果与真实环境联调情况。自动化测试以桩 Agent / 桩 React 为主，不调用真实模型；真实模型与界面的记录为人工 / 脚本联调证据，测试后临时成员与临时文件均已清理。
 
-## 本地自动化自检（2026-12-26）
+## 本地自动化自检（2026-12-26，2026-12-27 增补冷启动回归）
 
 环境：Windows、Node.js `v22.20.0`、pnpm `11.20.0`。
 
-以下 12 项自检全部以退出码 `0` 通过（均不调用真实模型，不需要浏览器）：
+以下 13 项自检全部以退出码 `0` 通过（均不调用真实模型，不需要浏览器）：
 
 ```sh
+node test/activation-check.mjs
 node test/selftest.mjs
 node test/render-check.mjs
 node test/memory-selftest.mjs
@@ -27,6 +28,7 @@ node test/integration-check.mjs
 
 | 测试 | 覆盖内容 |
 |---|---|
+| `activation-check.mjs` | 冷启动时 webServer / tools 晚于 `apply()` 激活：验证路由与 16 个工具延迟注册、卸载清理 |
 | `selftest.mjs` | 指标计算、健康 JSON 读写、建议解析、无损 JSON 工具输出 |
 | `render-check.mjs` | 用桩 React 渲染所有面板组件、文件校验与拖放状态 |
 | `memory-selftest.mjs` | 长期记忆存储、检索、附件、导入接口、成员隔离与删除级联 |
@@ -39,6 +41,14 @@ node test/integration-check.mjs
 | `deep-tools-check.mjs` | 深度只读工具分页 / 预算 / 超时 / 提交状态机 |
 | `deep-ui-check.mjs` | Client + Host 契约：真实校验结果渲染深度分析 tab 各状态（桩 React） |
 | `integration-check.mjs` | 多成员记忆、推理与工具注册等集成流程（桩模型） |
+
+## 冷启动回归（2026-12-27，v0.5.1）
+
+- **现象与复现**：DSH `0.3.0-rc.5` 重启后，健康管理面板显示「无法连接插件服务：请求失败（HTTP 405）」，`health_*` 工具缺失；`POST /health-manager/api` 返回 `405` 且 `Allow: GET, HEAD`，说明请求落入静态资源回退路由，插件行仍为 active。
+- **根因**：冷启动时 `apply()` 先于 `webServer` / `tools` 的 provider fiber 进入 ACTIVE；`ctx.get()` 严格读取 ACTIVE 服务，拿到 `undefined` 后跳过注册且不会重试。热重载 / 安装时服务已就绪，所以重启前正常。
+- **修复**：用 `ctx.inject(['webServer'], ...)` 与 `ctx.inject(['tools'], ...)` 等待服务可用后再注册；用真实 Cordis（`4.2.1`）的延时 provider 验证路由与 16 个工具自动出现、卸载后清理。
+- **热重载对照**：在 `0.3.0-rc.5` 中通过 `plugin_manager set_plugin` 关闭再启用（服务已就绪的热重载）后，路由恢复注册（未登录返回 `401` 而非 `405`），面板数据重新显示。
+- **真实 DSH 冷启动**：在隔离的临时 `DSH_HOME` 中用 `0.3.0-rc.5` web 模板创建 profile，安装 `0.5.1` 后全新启动进程；带 token 登录 Cookie 的 `POST /health-manager/api`（`action: "state"`）返回 `200` 与现有成员数据，未登录返回 `401`（不再是 `405`）。测试用临时 profile、进程与日志已清理。
 
 ## 真实环境联调记录（2026-12-26）
 

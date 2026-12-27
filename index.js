@@ -57,8 +57,13 @@ export function apply(ctx, config) {
   // creates it, so a failure here is not fatal for tool-only use.
   void store.init().catch(() => {})
 
-  const server = ctx.get('webServer')
-  if (server !== undefined) {
+  // `ctx.get()` only returns a service whose provider fiber is already ACTIVE.
+  // On a cold start the HTTP server is still listening (and the tool registry
+  // may still be loading), so reading them synchronously here can yield
+  // `undefined` and skip registration for the rest of the process lifetime.
+  // `ctx.inject()` creates a child fiber that runs once the service is ready
+  // and is recreated if the service is replaced.
+  ctx.inject(['webServer'], (webCtx) => {
     const handler = createApiHandler({
       store,
       advisor,
@@ -69,23 +74,22 @@ export function apply(ctx, config) {
       getSpeech: () => ctx.get('speechController'),
       getAttachments: () => ctx.get('attachments'),
     })
-    ctx.effect(
-      () => server.register({ kind: 'prefix', path: '/health-manager/api', handler }),
+    webCtx.effect(
+      () => webCtx.webServer.register({ kind: 'prefix', path: '/health-manager/api', handler }),
       'health-manager: api route',
     )
-  }
+  })
 
-  const tools = ctx.get('tools')
-  if (tools !== undefined) {
-    ctx.effect(() => {
-      const disposeBase = registerHealthTools(ctx, tools, store, advisor)
-      const disposeMemory = registerHealthMemoryTools(ctx, tools, memory, inference)
+  ctx.inject(['tools'], (toolCtx) => {
+    toolCtx.effect(() => {
+      const disposeBase = registerHealthTools(toolCtx, toolCtx.tools, store, advisor)
+      const disposeMemory = registerHealthMemoryTools(toolCtx, toolCtx.tools, memory, inference)
       return () => {
         disposeMemory()
         disposeBase()
       }
     }, 'health-manager: tools')
-  }
+  })
   ctx.effect(() => () => {
     inference.dispose?.()
     return deepAnalysis.dispose?.()
