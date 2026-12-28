@@ -23,12 +23,19 @@ window.__ModuleLoader__.load({
       bg: 'var(--dsw-alias-bg-base)',
       layer: 'var(--dsw-alias-bg-layer-1)',
       layer2: 'var(--dsw-alias-bg-layer-2)',
-      overlay: 'var(--dsw-alias-bg-overlay)',
       border: 'var(--dsw-alias-border-l1)',
       border2: 'var(--dsw-alias-border-l2)',
       text: 'var(--dsw-alias-label-primary)',
       sub: 'var(--dsw-alias-label-secondary)',
       brand: 'var(--dsw-alias-brand-primary)',
+      primary: 'var(--dsw-alias-button-primary-fill)',
+      primaryHover: 'var(--dsw-alias-button-primary-hover)',
+      onPrimary: 'var(--dsw-alias-label-primary-foreground)',
+      hover: 'var(--dsw-alias-interactive-bg-hover)',
+      hoverDanger: 'var(--dsw-alias-interactive-bg-hover-danger)',
+      mask: 'var(--dsw-alias-bg-mask-1)',
+      elevationPanel: 'var(--dsw-elevation-panel)',
+      elevationProminent: 'var(--dsw-elevation-prominent)',
       ok: 'var(--dsw-alias-state-success-primary)',
       warn: 'var(--dsw-alias-state-warn-primary)',
       err: 'var(--dsw-alias-state-error-primary)',
@@ -45,7 +52,7 @@ window.__ModuleLoader__.load({
       member: (active) => ({
         display: 'block', width: '100%', textAlign: 'left', cursor: 'pointer', border: '1px solid transparent',
         borderRadius: 8, padding: '8px 10px', marginBottom: 2, background: active ? C.layer2 : 'transparent', color: C.text,
-        font: 'inherit', outline: 'none',
+        font: 'inherit',
       }),
       memberName: { display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600, fontSize: 13 },
       memberMeta: { color: C.sub, fontSize: 11, marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
@@ -65,12 +72,12 @@ window.__ModuleLoader__.load({
       btn: (kind) => ({
         display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 12px', borderRadius: 7, cursor: 'pointer', font: 'inherit', fontSize: 12,
         border: `1px solid ${kind === 'primary' ? 'transparent' : C.border2}`,
-        background: kind === 'primary' ? C.brand : kind === 'danger' ? 'transparent' : 'transparent',
-        color: kind === 'primary' ? '#fff' : kind === 'danger' ? C.err : C.text,
+        background: kind === 'primary' ? C.primary : 'transparent',
+        color: kind === 'primary' ? C.onPrimary : kind === 'danger' ? C.err : C.text,
         opacity: 1,
       }),
       btnSmall: { padding: '2px 8px', fontSize: 11, borderRadius: 6 },
-      input: { width: '100%', boxSizing: 'border-box', padding: '6px 9px', borderRadius: 7, border: `1px solid ${C.border2}`, background: C.layer2, color: C.text, font: 'inherit', fontSize: 12, outline: 'none' },
+      input: { width: '100%', boxSizing: 'border-box', padding: '6px 9px', borderRadius: 7, border: `1px solid ${C.border2}`, background: C.layer2, color: C.text, font: 'inherit', fontSize: 12 },
       label: { display: 'block', fontSize: 11, color: C.sub, margin: '8px 0 3px' },
       row: { display: 'flex', gap: 8, alignItems: 'center' },
       grid2: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 12px' },
@@ -88,13 +95,17 @@ window.__ModuleLoader__.load({
         color: tone === 'err' ? C.err : tone === 'warn' ? C.warn : tone === 'ok' ? C.ok : tone === 'brand' ? C.brand : C.sub,
         border: `1px solid ${tone === 'err' ? 'transparent' : 'transparent'}`,
       }),
-      overlay: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.38)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 24 },
-      dialog: { width: 'min(760px, 100%)', maxHeight: '86vh', overflow: 'auto', background: C.layer, border: `1px solid ${C.border2}`, borderRadius: 12, padding: 20, boxShadow: '0 12px 40px rgba(0,0,0,0.28)' },
+      overlay: { position: 'fixed', inset: 0, background: C.mask, display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 24 },
+      dialog: { width: 'min(760px, 100%)', maxHeight: '86vh', overflow: 'auto', background: C.layer, border: `1px solid ${C.border2}`, borderRadius: 12, padding: 20, boxShadow: C.elevationProminent },
       dialogHead: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 12 },
       dialogTitle: { fontSize: 15, fontWeight: 600 },
       close: { border: 'none', background: 'transparent', color: C.sub, cursor: 'pointer', fontSize: 18, lineHeight: 1, padding: 2 },
-      notice: (kind) => ({ position: 'fixed', top: 16, left: '50%', transform: 'translateX(-50%)', zIndex: 1200, padding: '8px 16px', borderRadius: 8, fontSize: 12, color: '#fff', background: kind === 'err' ? C.err : C.ok, boxShadow: '0 6px 20px rgba(0,0,0,0.25)', maxWidth: '70vw' }),
-      busy: { position: 'fixed', bottom: 22, right: 24, zIndex: 1200, display: 'flex', alignItems: 'center', gap: 8, padding: '8px 14px', borderRadius: 999, background: C.overlay, border: `1px solid ${C.border2}`, color: C.text, fontSize: 12, boxShadow: '0 8px 26px rgba(0,0,0,0.25)' },
+      notice: (kind) => ({
+        position: 'fixed', top: 16, left: '50%', transform: 'translateX(-50%)', zIndex: 1200, padding: '8px 16px', borderRadius: 8,
+        fontSize: 12, color: C.text, background: C.layer, boxShadow: C.elevationProminent, maxWidth: '70vw',
+        border: `1px solid color-mix(in srgb, ${kind === 'err' ? C.err : C.ok} 45%, ${C.border2})`,
+      }),
+      busy: { position: 'fixed', bottom: 22, right: 24, zIndex: 1200, display: 'flex', alignItems: 'center', gap: 8, padding: '8px 14px', borderRadius: 999, background: C.layer2, border: `1px solid ${C.border2}`, color: C.text, fontSize: 12, boxShadow: C.elevationProminent },
       adviceSectionTitle: { fontSize: 12, fontWeight: 600, color: C.sub, margin: '12px 0 6px' },
       listItem: { display: 'flex', gap: 10, alignItems: 'flex-start', padding: '7px 0', borderBottom: `1px solid ${C.border}` },
       dot: (color) => ({ width: 6, height: 6, borderRadius: 6, background: color, marginTop: 6, flexShrink: 0 }),
@@ -688,9 +699,26 @@ window.__ModuleLoader__.load({
 
     // ------------------------------------------------------------ components
     function Button(props) {
-      const style = Object.assign({}, S.btn(props.kind), props.small ? S.btnSmall : {}, props.disabled ? { opacity: 0.55, cursor: 'default' } : {}, props.style || {})
+      const kind = props.kind || 'default'
+      const custom = props.style || {}
+      const baseBackground = kind === 'primary' ? C.primary : 'transparent'
+      const defaultHover = kind === 'primary' ? C.primaryHover : kind === 'danger' ? C.hoverDanger : C.hover
+      const style = Object.assign(
+        {},
+        S.btn(props.kind),
+        props.small ? S.btnSmall : {},
+        props.disabled ? { opacity: 0.55, cursor: 'default' } : {},
+        {
+          '--hm-btn-bg': custom.background || baseBackground,
+          '--hm-btn-hover-bg': custom['--hm-btn-hover-bg'] || custom.background || defaultHover,
+        },
+        custom,
+      )
+      delete style.background
+      const kindClass = kind === 'primary' ? 'hm-btn-primary' : kind === 'danger' ? 'hm-btn-danger' : 'hm-btn-default'
       return h('button', {
-        type: 'button', style, onClick: props.disabled ? undefined : props.onClick, title: props.title,
+        type: 'button', className: `hm-btn ${kindClass}`, disabled: props.disabled || undefined, style,
+        onClick: props.disabled ? undefined : props.onClick, title: props.title,
         'aria-label': props['aria-label'], 'aria-pressed': props['aria-pressed'], 'aria-expanded': props['aria-expanded'],
         'aria-controls': props['aria-controls'], 'aria-busy': props['aria-busy'], 'aria-current': props['aria-current'],
         'data-deep-focus': props['data-deep-focus'], 'data-deep-history-trigger': props['data-deep-history-trigger'],
@@ -730,6 +758,7 @@ window.__ModuleLoader__.load({
 
     function TextInput(props) {
       return h('input', {
+        className: 'hm-input',
         style: Object.assign({}, S.input, props.style || {}),
         type: props.type || 'text',
         value: props.value === undefined || props.value === null ? '' : props.value,
@@ -806,7 +835,7 @@ window.__ModuleLoader__.load({
         (advice.trend || []).length > 0 ? h('div', null,
           h('div', { style: S.adviceSectionTitle }, '趋势解读'),
           advice.trend.map((item, index) => h('div', { key: String(index), style: { fontSize: 12, marginBottom: 3 } }, `· ${item}`))) : null,
-        h('div', { style: { marginTop: 10, color: C.idle, fontSize: 11 } }, '以上建议基于长寿管理框架自动生成，仅供健康管理参考，不能替代医生诊断。'))
+        h('div', { style: { marginTop: 10, color: C.sub, fontSize: 11 } }, '以上建议基于长寿管理框架自动生成，仅供健康管理参考，不能替代医生诊断。'))
     }
 
     function PersonForm(props) {
@@ -848,12 +877,12 @@ window.__ModuleLoader__.load({
       return h(Modal, { title: initial.id ? '编辑成员' : '添加成员', onClose: props.onClose },
         h('div', { style: S.grid2 },
           h(Field, { label: '姓名 *' }, h(TextInput, { value: form.name, onChange: (value) => update('name', value), placeholder: '例如：张伟' })),
-          h(Field, { label: '性别' }, h('select', { style: S.input, value: form.sex, onChange: (event) => update('sex', event.target.value) },
+          h(Field, { label: '性别' }, h('select', { className: 'hm-input', style: S.input, value: form.sex, onChange: (event) => update('sex', event.target.value) },
             h('option', { value: 'unknown' }, '未设置'), h('option', { value: 'male' }, '男'), h('option', { value: 'female' }, '女'))),
           h(Field, { label: '出生日期' }, h(TextInput, { type: 'date', value: form.birthDate, onChange: (value) => update('birthDate', value) })),
           h(Field, { label: '身高（cm）' }, h(TextInput, { type: 'number', value: form.heightCm, onChange: (value) => update('heightCm', value), placeholder: '例如 175' })),
           h(Field, { label: '关系' }, h(TextInput, { value: form.relation, onChange: (value) => update('relation', value), placeholder: '本人 / 父亲 / 母亲' }))),
-        h(Field, { label: '备注' }, h('textarea', { style: Object.assign({}, S.input, { minHeight: 60, resize: 'vertical' }), value: form.notes, onChange: (event) => update('notes', event.target.value) })),
+        h(Field, { label: '备注' }, h('textarea', { className: 'hm-input', style: Object.assign({}, S.input, { minHeight: 60, resize: 'vertical' }), value: form.notes, onChange: (event) => update('notes', event.target.value) })),
         error ? h('div', { style: { color: C.err, fontSize: 12, marginTop: 8 } }, error) : null,
         h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 } },
           h(Button, { onClick: props.onClose, disabled: busy }, '取消'),
@@ -1080,6 +1109,7 @@ window.__ModuleLoader__.load({
         h('div', { style: { display: 'flex', alignItems: 'center', gap: 12, marginTop: 12 } },
           h(Field, { label: '体检日期（可选，留空则由模型识别）' }, h(TextInput, { type: 'date', value: date, onChange: setDate }))),
         h(Field, { label: '或者粘贴报告文字' }, h('textarea', {
+          className: 'hm-input',
           style: Object.assign({}, S.input, { minHeight: 120, resize: 'vertical' }),
           value: text, placeholder: '把体检报告文字粘贴到这里（可包含多页）…',
           onChange: (event) => setText(event.target.value),
@@ -1135,7 +1165,7 @@ window.__ModuleLoader__.load({
           h(Field, { label: '体检日期' }, h(TextInput, { type: 'date', value: date, onChange: setDate })),
           h(Field, { label: '来源' }, h('div', { style: Object.assign({}, S.input, { color: C.sub }) }, draft.source && draft.source.fileName ? draft.source.fileName : '粘贴文字')),
           h(Field, { label: '报告结论/机构备注' }, h(TextInput, { value: notes, onChange: setNotes, placeholder: '可留空' }))),
-        h(Field, { label: '本次小结（可修改）' }, h('textarea', { style: Object.assign({}, S.input, { minHeight: 52, resize: 'vertical' }), value: summary, onChange: (event) => setSummary(event.target.value) })),
+        h(Field, { label: '本次小结（可修改）' }, h('textarea', { className: 'hm-input', style: Object.assign({}, S.input, { minHeight: 52, resize: 'vertical' }), value: summary, onChange: (event) => setSummary(event.target.value) })),
         h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', margin: '12px 0 4px' } },
           h('span', { style: { fontWeight: 600, fontSize: 12 } }, `指标（${rows.length} 项）`),
           h(Button, { small: true, onClick: () => setRows((current) => current.concat([{ key: `custom:${Date.now()}`, name: '', value: '', unit: '', refLow: '', refHigh: '' }])) }, '添加一项')),
@@ -1345,7 +1375,7 @@ window.__ModuleLoader__.load({
           h(Button, { small: true, kind: 'primary', onClick: props.onAdd }, '添加')),
         h('div', { style: S.asideList },
           props.people.length === 0 ? h('div', { style: { padding: '18px 10px', color: C.sub, fontSize: 12 } }, '还没有成员，先添加一个吧。') : props.people.map((person) => h('button', {
-            key: person.id, type: 'button', style: S.member(person.id === props.selectedId), onClick: () => props.onSelect(person.id),
+            key: person.id, type: 'button', className: 'hm-member', style: S.member(person.id === props.selectedId), onClick: () => props.onSelect(person.id),
           },
           h('span', { style: S.memberName }, person.name,
             person.abnormalLatest > 0 ? h(Chip, { tone: 'warn' }, `异常 ${person.abnormalLatest}`) : null),
@@ -1383,7 +1413,11 @@ window.__ModuleLoader__.load({
             h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
               h('span', {
                 'aria-hidden': true,
-                style: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 20, height: 20, borderRadius: 999, background: color, color: '#fff', fontWeight: 700, fontSize: 13, flexShrink: 0 },
+                style: {
+                  display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 20, height: 20, borderRadius: 999,
+                  background: `color-mix(in srgb, ${color} 16%, transparent)`, border: `1px solid color-mix(in srgb, ${color} 38%, transparent)`,
+                  color, fontWeight: 700, fontSize: 13, flexShrink: 0,
+                },
               }, '!'),
               h('strong', { style: { color, fontSize: 14 } }, heading),
               h(Chip, { tone: emergency ? 'err' : 'warn' }, emergency ? '紧急' : '尽快就医'),
@@ -1757,13 +1791,14 @@ window.__ModuleLoader__.load({
       return h(Modal, { title: '编辑记忆', onClose: props.onClose, width: 700 },
         h('div', { style: Object.assign({}, S.muted, { marginBottom: 8 }) }, '修改后会重新抽取实体与测量值，并触发「可能的问题」重新评估。'),
         h(Field, { label: '内容' }, h('textarea', {
+          className: 'hm-input',
           style: Object.assign({}, S.input, { minHeight: 130, resize: 'vertical', lineHeight: 1.6 }),
           value: text, placeholder: '记录内容…',
           onChange: (changeEvent) => setText(changeEvent.target.value),
         })),
         h('div', { style: S.grid2 },
           h(Field, { label: '日期' }, h(TextInput, { type: 'date', value: date, onChange: setDate })),
-          h(Field, { label: '类型' }, h('select', { style: S.input, value: category, onChange: (changeEvent) => setCategory(changeEvent.target.value) },
+          h(Field, { label: '类型' }, h('select', { className: 'hm-input', style: S.input, value: category, onChange: (changeEvent) => setCategory(changeEvent.target.value) },
             categories.map((item) => h('option', { key: item.key, value: item.key }, item.label || MEMORY_CATEGORY_LABELS[item.key] || item.key))))),
         hasSources ? h('div', { style: Object.assign({}, S.muted, { marginTop: 6 }) }, `这条记忆保留了 ${asArray(event.sources).length} 个附件；编辑文字或分类不会移除附件。`) : null,
         error ? h('div', { role: 'alert', style: { color: C.err, fontSize: 12, marginTop: 8, whiteSpace: 'pre-wrap' } }, error) : null,
@@ -2466,6 +2501,7 @@ window.__ModuleLoader__.load({
             h('div', { style: S.cardTitle }, '记一笔'),
             h('span', { style: S.muted }, '记录症状、用药、医生的话、检查或手环数据；保存后立即进入长期记忆')),
           h('textarea', {
+            className: 'hm-input',
             style: Object.assign({}, S.input, { minHeight: 96, resize: 'vertical', lineHeight: 1.6 }),
             value: text,
             placeholder: '今天哪里不舒服？吃了什么药？医生说了什么？…',
@@ -2530,12 +2566,14 @@ window.__ModuleLoader__.load({
               h(Button, { small: true, onClick: () => { void exportMemory() }, disabled: exporting }, exporting ? '导出中…' : '导出 Markdown'))),
           h('form', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }, onSubmit: handleSearchSubmit },
             h('input', {
+              className: 'hm-input',
               style: Object.assign({}, S.input, { flex: '1 1 200px', minWidth: 140 }),
               type: 'search', value: query, 'aria-label': '搜索长期记忆',
               placeholder: '搜索记忆，例如「头痛」「二甲双胍」「医生说过什么」',
               onChange: (event) => setQuery(event.target.value),
             }),
             h('select', {
+              className: 'hm-input',
               style: Object.assign({}, S.input, { width: 'auto', minWidth: 118 }),
               value: category, 'aria-label': '按类型筛选',
               onChange: (event) => {
@@ -2609,8 +2647,10 @@ window.__ModuleLoader__.load({
       '@keyframes hm-deep-spin{to{transform:rotate(360deg)}}',
       '.hm-deep-breathe{animation:hm-deep-breathe 1.8s ease-in-out infinite}',
       '.hm-deep-spin{animation:hm-deep-spin 1s linear infinite}',
-      '.hm-deep-focusable:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}',
-      '.hm-deep-node:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}',
+      '.hm-btn{background:var(--hm-btn-bg,transparent)}',
+      '@media (hover:hover){.hm-btn:hover:not(:disabled){background:var(--hm-btn-hover-bg,var(--dsw-alias-interactive-bg-hover))}}',
+      '.hm-btn:focus-visible,.hm-member:focus-visible,.hm-input:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}',
+      '.hm-deep-focusable:focus-visible,.hm-deep-node:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}',
       '@media (prefers-reduced-motion: reduce){.hm-deep-breathe,.hm-deep-spin{animation:none!important}.hm-deep-anim{transition:none!important}}',
     ].join('\n')
     const DEEP_ICON_PATHS = {
@@ -3160,7 +3200,7 @@ window.__ModuleLoader__.load({
           h(Button, { onClick: props.onClose, disabled: busy }, '取消'),
           h(Button, {
             kind: 'primary', onClick: props.onConfirm, disabled: busy || unavailable, 'data-deep-focus': 'confirm', 'aria-busy': busy ? 'true' : undefined,
-          }, busy ? h(DeepSpinner, { size: 11, color: '#fff' }) : h(DeepIcon, { name: 'sparkle', size: 12 }), busy ? '正在启动…' : '开始分析')))
+          }, busy ? h(DeepSpinner, { size: 11, color: C.onPrimary }) : h(DeepIcon, { name: 'sparkle', size: 12 }), busy ? '正在启动…' : '开始分析')))
     }
 
     // --------------------------------------------------- deep data helpers
@@ -3673,7 +3713,7 @@ window.__ModuleLoader__.load({
               style: {
                 display: 'inline-flex', alignItems: 'center', gap: 5, padding: '2px 9px', borderRadius: 999, fontSize: 11, lineHeight: 1.7, fontFamily: 'inherit',
                 cursor: count > 0 ? 'pointer' : 'default', opacity: active ? 1 : count > 0 ? 0.92 : 0.5,
-                color: active ? group.color : count > 0 ? C.text : C.sub,
+                color: count > 0 ? C.text : C.sub,
                 background: active ? deepWithAlpha(group.color, 12) : C.layer2,
                 border: '1px solid ' + (active ? deepWithAlpha(group.color, 36) : 'transparent'),
               },
@@ -4214,7 +4254,7 @@ window.__ModuleLoader__.load({
                 [{ key: 'graph', label: '关系图' }, { key: 'list', label: '列表' }].map((option) => h('button', {
                   key: option.key, type: 'button', className: 'hm-deep-focusable', 'aria-pressed': effectiveMapMode === option.key ? 'true' : 'false',
                   onClick: () => { if (typeof props.onModeChange === 'function') props.onModeChange(option.key) },
-                  style: { border: 'none', borderRadius: 6, padding: '2px 8px', fontSize: 11, cursor: 'pointer', fontFamily: 'inherit', background: effectiveMapMode === option.key ? C.layer : 'transparent', color: effectiveMapMode === option.key ? C.text : C.sub, fontWeight: effectiveMapMode === option.key ? 600 : 400, boxShadow: effectiveMapMode === option.key ? '0 1px 2px rgba(0,0,0,0.08)' : 'none' },
+                  style: { border: 'none', borderRadius: 6, padding: '2px 8px', fontSize: 11, cursor: 'pointer', fontFamily: 'inherit', background: effectiveMapMode === option.key ? C.layer : 'transparent', color: effectiveMapMode === option.key ? C.text : C.sub, fontWeight: effectiveMapMode === option.key ? 600 : 400, boxShadow: effectiveMapMode === option.key ? C.elevationPanel : 'none' },
                 }, option.label)))),
           h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 8 } },
             h('div', { role: 'group', 'aria-label': '按结论筛选', style: { display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' } },
@@ -4712,12 +4752,12 @@ window.__ModuleLoader__.load({
 
       if (!open) return null
       return h('div', {
-        style: { position: 'fixed', inset: 0, zIndex: 900, background: 'rgba(0,0,0,0.32)', display: 'flex', justifyContent: 'flex-end', alignItems: 'stretch' },
+        style: { position: 'fixed', inset: 0, zIndex: 900, background: C.mask, display: 'flex', justifyContent: 'flex-end', alignItems: 'stretch' },
         onMouseDown: (event) => { if (event.target === event.currentTarget && typeof props.onClose === 'function') props.onClose() },
       },
         h('aside', {
           ref: drawerRef, tabIndex: -1, role: 'dialog', 'aria-modal': 'true', 'aria-label': '历史分析',
-          style: { width: 'min(410px, 92vw)', height: '100%', boxSizing: 'border-box', overflow: 'auto', background: C.layer, borderLeft: '1px solid ' + C.border2, padding: '18px 16px', boxShadow: '-12px 0 40px rgba(0,0,0,0.18)', color: C.text, outline: 'none' },
+          style: { width: 'min(410px, 92vw)', height: '100%', boxSizing: 'border-box', overflow: 'auto', background: C.layer, borderLeft: '1px solid ' + C.border2, padding: '18px 16px', boxShadow: C.elevationProminent, color: C.text, outline: 'none' },
         },
           h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 4 } },
             h('h3', { style: { margin: 0, fontSize: 15, fontWeight: 650 } }, '历史分析'),
@@ -4804,7 +4844,7 @@ window.__ModuleLoader__.load({
               h('h4', { style: { margin: '0 0 3px', fontSize: 12.5, fontWeight: 650 } }, feature.title),
               h('p', { style: { margin: 0, fontSize: 11.5, color: C.sub, lineHeight: 1.62 } }, feature.text)))),
           h('div', { style: { display: 'flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' } },
-            h(Button, { kind: 'primary', disabled: busy, onClick: props.onStart }, busy ? h(DeepSpinner, { size: 11, color: '#fff' }) : h(DeepIcon, { name: 'sparkle', size: 13 }), busy ? '正在启动…' : '开始深度分析（Agent 模式）'),
+            h(Button, { kind: 'primary', disabled: busy, onClick: props.onStart }, busy ? h(DeepSpinner, { size: 11, color: C.onPrimary }) : h(DeepIcon, { name: 'sparkle', size: 13 }), busy ? '正在启动…' : '开始深度分析（Agent 模式）'),
             h('span', { style: { fontSize: 11, color: C.sub, display: 'inline-flex', alignItems: 'center', gap: 5, lineHeight: 1.5 } },
               h(DeepIcon, { name: 'shield', size: 13, style: { color: C.ok } }),
               '只读 · 不改建议、不改记录 · 不诊断 · 预计 1–15 分钟，后台低优先级运行，会多次调用模型')),

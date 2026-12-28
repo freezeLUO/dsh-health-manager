@@ -78,4 +78,11 @@ node test/integration-check.mjs
 - **真实 Web 界面（headless Edge 加载运行中的 DSH Web GUI）**：选择场景 B 成员打开已完成结果（5 步 / 4 次只读 / 3 分 58 秒），点击「重新分析」→ 确认框显示「预计耗时 约 1–15 分钟…后台低优先级运行，会让位于繁忙的前台对话；安全上限 30 分钟 / 30 步」→ 启动后运行页显示 `已用时间 … / 上限 30 分钟`、`模型步数 1 / 30 步`、`只读检索 2 / 80 次`、`25 分钟后提示接近上限`、`30 分钟自动停止 · 低优先级后台运行` 与后台让行说明 → 完成页实际 4 步 / 5 次只读检索 / 3 分 25 秒，6 条假设、1 条来源引用，结果可视化正常；浏览器全程 0 个 console / page error。
 - 测试结束后临时成员、临时脚本、测试 Cookie、headless Edge 配置与截图均已清理。
 
+## 深色主题适配（2026-12-28，v0.5.5）
+
+- **现象与根因**：深色主题下「添加」「上传体检报告」等主按钮显示为白底白字。插件此前把 `--dsw-alias-brand-primary` 当作主按钮背景色，同时把文字颜色硬编码为 `#fff`；该 token 在浅色主题下为近黑色、深色主题下为近白色（`#f9fafb`），文字因此与背景融为一体。
+- **修复**：主按钮改用 `--dsw-alias-button-primary-fill`、`--dsw-alias-button-primary-hover` 与 `--dsw-alias-label-primary-foreground`；提示条、告警徽标、弹窗/抽屉遮罩与阴影、忙碌提示和视图切换阴影改用主题 token / elevation token；悬停通过 CSS 变量覆盖自定义选中底色；补充按钮、输入控件与成员列表的键盘焦点、原生 disabled 状态；免责声明和紧急度筛选激活项改用可读的文字色。
+- **自动化自检**：`pnpm test` 的 13 项检查全部通过；`render-check.mjs` 新增 13 项主题回归断言，覆盖主按钮填充/前景色/悬停/自定义底色、禁用态、提示条、遮罩与 elevation、焦点环，以及界面样式中除 canvas 图片底色外不残留颜色字面量。
+- **实时检查**：通过 `plugin_manager` 在 desktop profile 将插件更新为本地目录链接（`0.5.5`，`application: applied`）；`cordis_inspect` 的 `Slots.listSubTree(main)` 确认 `health-manager` 仍为 active。本轮未进行真实浏览器明暗主题截图对比，视觉效果需刷新页面后确认。
+
 > 以上为历史联调记录，用于说明功能在真实 DSH + 模型环境中的行为；不构成对任何模型、网络或环境下的结果保证。医疗相关输出仅供健康管理参考，不能替代医生诊断。

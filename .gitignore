@@ -11,3 +11,4 @@ health-data/
 # Local packaging / release artifacts (tarballs are uploaded to GitHub Releases, not tracked)
 dist/
 *.tgz
+.dsh

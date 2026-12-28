@@ -2,6 +2,12 @@
 
 本项目的显著变更记录在此。每个版本的完整发布说明、安装包与校验值见 [GitHub Releases](https://github.com/freezeLUO/dsh-health-manager/releases)；版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.5.5] – 2026-12-28
+
+- 适配 DSH 深色主题：主按钮改用 `--dsw-alias-button-primary-fill` / `--dsw-alias-button-primary-hover` 与 `--dsw-alias-label-primary-foreground`，修复「添加」「上传体检报告」等按钮在深色模式下白底白字、文字不可读的问题；悬停通过 CSS 变量保留自定义选中底色，并补充键盘焦点与原生 `disabled` 状态。
+- 提示条、告警徽标、弹窗遮罩、弹窗/抽屉阴影、忙碌提示和关系图视图切换改用主题变量与 elevation token，移除界面样式中硬编码的白色/`rgba()` 颜色。
+- 同步修复深色与浅色下的小字可读性：免责声明和紧急度筛选中激活项改用正文/次级文字色，`idle` 只作为状态圆点与描边；输入框、下拉框、多行文本框和成员列表补充 `:focus-visible` 焦点环。
+
 ## [0.5.4] – 2026-12-28
 
 - 修复「重新评估」后可能显示「模型返回的内容不是有效 JSON 对象」的问题：风险假设生成此前只预留 2800 输出 tokens，推理模型在给出完整 JSON 前就可能耗尽预算而被截断；现将预算提高到 12000 tokens，并在模型因长度上限截断时给出明确错误而非误报 JSON 无效。

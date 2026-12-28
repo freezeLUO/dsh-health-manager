@@ -84,7 +84,7 @@ let definition
 globalThis.window = { __ModuleLoader__: { load: (value) => { definition = value } } }
 const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8').replace(
   "    return {\n      inject: ['slots'],",
-  "    return {\n      __test: { HealthPanel, OverviewTab, HistoryTab, AdviceTab, PersonForm, DailyForm, ReportDialog, DraftDialog, AdviceCard, MemberList, PanelIcon, TrendChart, Modal, MemoryTab, HypothesesTab, MemoryEventCard, MemoryEditDialog, AlertsBanner, HypothesisCard, EvidenceItems, validateReportFiles, reportFileKind, formatFileSize, dragHasFiles, installReportDropHandlers, memoryFileUrl, memoryCategoryLabel, sourceKindLabel, isAudioFile, memoryFileMime, formatClock, formatStamp, resampleToMono16k, encodeWav16kMono, uploadMemoryBlob },\n      inject: ['slots'],",
+  "    return {\n      __test: { HealthPanel, OverviewTab, HistoryTab, AdviceTab, PersonForm, DailyForm, ReportDialog, DraftDialog, AdviceCard, MemberList, PanelIcon, TrendChart, Modal, MemoryTab, HypothesesTab, MemoryEventCard, MemoryEditDialog, AlertsBanner, HypothesisCard, EvidenceItems, validateReportFiles, reportFileKind, formatFileSize, dragHasFiles, installReportDropHandlers, memoryFileUrl, memoryCategoryLabel, sourceKindLabel, isAudioFile, memoryFileMime, formatClock, formatStamp, resampleToMono16k, encodeWav16kMono, uploadMemoryBlob, Button, C, S, DEEP_CSS },\n      inject: ['slots'],",
 )
 new Function(source)()
 const exported = definition.factory((name) => {
@@ -596,6 +596,29 @@ console.log('quick note drag isolation')
   const textDrop = makeDrag(['text/plain'])
   onDrop(textDrop)
   check('text drags keep native behaviour', !textOver.prevented && !textOver.stopped && !textDrop.prevented && !textDrop.stopped)
+}
+
+console.log('light and dark theme tokens')
+{
+  const clientSource = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  const primaryButton = components.Button({ kind: 'primary' }, '上传体检报告')
+  const defaultButton = components.Button({}, '取消')
+  const disabledButton = components.Button({ kind: 'primary', disabled: true }, '保存中')
+  const customButton = components.Button({ style: { background: 'color-mix(in srgb, var(--dsw-alias-state-warn-primary) 9%, transparent)' } }, '已选')
+  check('primary button fill follows the host theme button token', primaryButton.props.style['--hm-btn-bg'] === 'var(--dsw-alias-button-primary-fill)' && primaryButton.props.style.background === undefined)
+  check('primary button hover follows the host hover token', primaryButton.props.style['--hm-btn-hover-bg'] === 'var(--dsw-alias-button-primary-hover)' && components.DEEP_CSS.includes('@media (hover:hover)'))
+  check('primary button text follows the host foreground token', primaryButton.props.style.color === 'var(--dsw-alias-label-primary-foreground)')
+  check('default button text and hover follow host tokens', defaultButton.props.style.color === 'var(--dsw-alias-label-primary)' && defaultButton.props.style['--hm-btn-hover-bg'] === 'var(--dsw-alias-interactive-bg-hover)')
+  check('custom button backgrounds are preserved on hover', customButton.props.style['--hm-btn-bg'] === customButton.props.style['--hm-btn-hover-bg'] && !customButton.props.style.background)
+  check('disabled buttons expose native disabled state', disabledButton.props.disabled === true && disabledButton.props.style.opacity === 0.55)
+  check('notices stay theme-aware instead of white-on-state-color', components.S.notice('err').color === 'var(--dsw-alias-label-primary)' && components.S.notice('ok').background === 'var(--dsw-alias-bg-layer-1)')
+  check('modal mask and elevation use host tokens', components.S.overlay.background === 'var(--dsw-alias-bg-mask-1)' && components.S.dialog.boxShadow === 'var(--dsw-elevation-prominent)')
+  check('buttons, inputs and member rows have focus-visible rings', ['.hm-btn:focus-visible', '.hm-member:focus-visible', '.hm-input:focus-visible'].every((rule) => components.DEEP_CSS.includes(rule)))
+  check('input and member styles do not suppress focus outlines', components.S.input.outline === undefined && components.S.member(false).outline === undefined)
+  check('member rows and text inputs opt into focus styling', /className: 'hm-member'/.test(clientSource) && /className: 'hm-input'/.test(clientSource))
+  const hexColors = clientSource.match(/#[0-9a-fA-F]{3,8}\b/g) || []
+  check('raw hex colors are limited to the canvas image background', hexColors.length === 1 && hexColors[0].toLowerCase() === '#ffffff' && clientSource.includes("context.fillStyle = '#ffffff'"))
+  check('no raw rgb/rgba UI colors remain', !/rgba?\(/.test(clientSource))
 }
 
 if (failures.length > 0) {
