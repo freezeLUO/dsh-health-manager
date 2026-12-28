@@ -11,7 +11,7 @@
  * no-build installation model.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { appendFile, mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, open, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 import { isDateText, localDate, localTimestamp, safeFileName } from './store.js'
@@ -330,7 +330,26 @@ export class HealthMemory {
   /** Append one revision line and update the in-memory cache. */
   async appendRevision(personId, event) {
     await mkdir(this.memoryDir(personId), { recursive: true })
-    await appendFile(this.eventsPath(personId), `${JSON.stringify(event)}\n`, 'utf8')
+    const path = this.eventsPath(personId)
+    // Never glue a new revision onto a journal whose last line lacks a
+    // trailing newline (for example after a manual edit or crash).
+    let prefix = ''
+    try {
+      const info = await stat(path)
+      if (info.size > 0) {
+        const handle = await open(path, 'r')
+        try {
+          const buffer = Buffer.alloc(1)
+          await handle.read(buffer, 0, 1, info.size - 1)
+          if (buffer[0] !== 0x0a) prefix = '\n'
+        } finally {
+          await handle.close()
+        }
+      }
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error
+    }
+    await appendFile(path, `${prefix}${JSON.stringify(event)}\n`, 'utf8')
     const events = await this.loadEvents(personId)
     events.set(event.id, event)
     this.indexCache.delete(personId)
@@ -486,6 +505,9 @@ export class HealthMemory {
       }
       if (CATEGORIES.has(patch?.category)) next.category = patch.category
       if (typeof patch?.title === 'string' && patch.title.trim().length > 0) next.title = patch.title.trim().slice(0, 60)
+      if (typeof next.text === 'string' && next.text.length > MAX_TEXT) {
+        throw Object.assign(new Error(`单条记忆最多 ${MAX_TEXT} 字，请拆分记录`), { statusCode: 400 })
+      }
       await this.appendRevision(personId, next)
       return next
     })
@@ -591,7 +613,7 @@ export class HealthMemory {
       await this.requirePerson(personId)
       const observations = Array.isArray(input?.observations) ? input.observations : []
       if (observations.length === 0) throw Object.assign(new Error('没有收到可导入的观测数据'), { statusCode: 400 })
-      const adapter = cleanText(input?.source?.adapter ?? input?.source?.name ?? 'external')
+      const adapter = cleanText(input?.source?.adapter ?? input?.source?.name ?? 'external').slice(0, 40) || 'external'
       const grouped = new Map()
       for (const item of observations.slice(0, 5000)) {
         if (!item || typeof item !== 'object') continue
@@ -608,9 +630,12 @@ export class HealthMemory {
         grouped.get(date).push({ metric, label, value, unit })
       }
       if (grouped.size === 0) throw Object.assign(new Error('观测数据格式不正确'), { statusCode: 400 })
-      const created = []
+      const prepared = []
       for (const [date, measurements] of Array.from(grouped.entries()).sort((left, right) => left[0].localeCompare(right[0]))) {
         const text = `外部健康数据导入（${adapter}）：${measurements.map((item) => `${item.label} ${item.value}${item.unit ? ` ${item.unit}` : ''}`).join('、')}。`
+        if (text.length > MAX_TEXT) {
+          throw Object.assign(new Error(`单条记忆最多 ${MAX_TEXT} 字，请拆分记录`), { statusCode: 400 })
+        }
         const event = {
           version: 1,
           id: memoryId(),
@@ -619,7 +644,7 @@ export class HealthMemory {
           occurredAt: `${date}T23:59:00`,
           category: 'wearable',
           kind: 'wearable',
-          title: `${adapter} 导入 · ${date}`,
+          title: `${adapter} 导入 · ${date}`.slice(0, 60),
           text,
           entities: [],
           measurements,
@@ -630,6 +655,10 @@ export class HealthMemory {
           createdAt: localTimestamp(),
           updatedAt: localTimestamp(),
         }
+        prepared.push(event)
+      }
+      const created = []
+      for (const event of prepared) {
         await this.appendRevision(personId, event)
         created.push(event)
       }

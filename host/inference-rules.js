@@ -8,8 +8,8 @@
 import { isDateText, localDate, localTimestamp } from './store.js'
 
 const DEFAULT_RECENT_DAYS = 14
-const NEGATION = /(没有出现过|没有出现|没有发生过|没有发生|没有发现有|没有发现|没有感到|没有觉得|没有伴有|没有伴随|没有明显|没有伴|没有|没出现过|没出现|没发生过|没发生|没发现有|没发现|没感到|没伴有|没伴随|没伴|没怎么|没|无伴有|无伴随|无出现|无伴|无|否认|未见|未出现过|未出现|未发生过|未发生|未发现有|未发现|未感到|未伴有|未伴随|未伴|未感|未诉|不是|并未|不太|并不|不再|不伴有|不伴随|不伴|不觉得|不感觉)/
-const NEGATION_STRIP = /不舒服|不适|不慎|不缓解|未缓解|无缓解|无好转|未见缓解|未能缓解|无改善|没有缓解|未见好转|未控制|无痛性|不间断|不停|不明显|不清楚/g
+const NEGATION = /(没有出现过|没有出现|没有发生过|没有发生|没有发现有|没有发现|没有感到|没有觉得|没有伴有|没有伴随|没有明显|没有伴|没有|没出现过|没出现|没发生过|没发生|没发现有|没发现|没感到|没伴有|没伴随|没伴|没怎么|没|无伴有|无伴随|无出现|无伴|无|否认|未见|未出现过|未出现|未发生过|未发生|未发现有|未发现|未感到|未伴有|未伴随|未伴|未感|未诉|不是|并未|不太|并不|不再|不伴有|不伴随|不伴|不觉得|不感觉|不|未)/
+const NEGATION_STRIP = /不舒服|不适|不慎|不缓解|未缓解|无缓解|无好转|未见缓解|未能缓解|无改善|没有缓解|未见好转|未控制|无痛性|不间断|不停|不明显|不清楚|未来|不仅|不同|不断/g
 const CONTRAST = /(但是|但|不过|可是|现在|今天|最近|这几天|又|后来|仍然|还是|再次|反复)/
 const PAST_ONLY = /(去年|前年|以前|曾经|小时候|多年前|过去)/
 const RESOLVED = /(缓解|好了|已好|消失|停了|已退|退烧|没事了|恢复了)/
@@ -74,6 +74,26 @@ function mentionsTerm(text, term) {
 
 function mentionsAny(text, terms) {
   return terms.some((term) => mentionsTerm(text, term))
+}
+
+/**
+ * Whether a term is actively present in its own clause, ignoring mentions that
+ * are negated or already resolved (used for fever wording such as "发热已退").
+ */
+function mentionsActiveTerm(text, term) {
+  if (typeof text !== 'string' || term.length === 0) return false
+  for (const clause of text.split(/[，。；,;！？!?\n]/)) {
+    let masked = clause
+    let index = masked.indexOf(term)
+    while (index !== -1) {
+      const after = clause.slice(index + term.length)
+      const resolved = RESOLVED.test(after) && !NEGATED_RESOLVED.test(after) && !/(又|再次|反复|还是)/.test(after)
+      if (!resolved && mentionsTerm(masked.slice(0, index + term.length), term)) return true
+      masked = `${masked.slice(0, index)}${'□'.repeat(term.length)}${masked.slice(index + term.length)}`
+      index = masked.indexOf(term, index + term.length)
+    }
+  }
+  return false
 }
 
 /** Pattern matches must also ignore negated/conditional advice phrases. */
@@ -349,8 +369,9 @@ const MEASUREMENT_RULES = [
       const dangerous = stiff || ['皮疹', '出血点', '呼吸困难', '意识改变', '意识不清', '抽搐', '剧烈头痛', '频繁呕吐', '脱水'].some((term) => mentionsTerm(text, term))
       if (temperature && temperature.value >= 39.5) return { hit: true, severity: dangerous ? 'emergency' : 'urgent', quote: `体温 ${temperature.value}℃` }
       if (temperature && temperature.value >= 38.5 && dangerous) return { hit: true, severity: 'emergency', quote: `体温 ${temperature.value}℃` }
-      if (mentionsAny(text, ['高热', '高烧', '超高热'])) return { hit: true, severity: dangerous ? 'emergency' : 'urgent', quote: quoteFor(item, '高热') || quoteFor(item, '高烧') }
-      if (dangerous && /(发烧|发热|体温|低烧|高烧)/.test(text)) return { hit: true, severity: 'emergency', quote: quoteFor(item, '发烧') || quoteFor(item, '发热') || quoteFor(item, '体温') }
+      if (['高热', '高烧', '超高热'].some((term) => mentionsActiveTerm(text, term))) return { hit: true, severity: dangerous ? 'emergency' : 'urgent', quote: quoteFor(item, '高热') || quoteFor(item, '高烧') }
+      const febrile = ['发烧', '发热', '低烧', '高烧'].some((term) => mentionsActiveTerm(text, term)) || Boolean(temperature && temperature.value >= 38)
+      if (dangerous && febrile) return { hit: true, severity: 'emergency', quote: quoteFor(item, '发烧') || quoteFor(item, '发热') || quoteFor(item, '体温') }
       return { hit: false }
     },
     severity: 'urgent',

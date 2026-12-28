@@ -63,6 +63,15 @@ function sendJson(res, status, value) {
   res.end(body)
 }
 
+/** Decode a URL path; malformed percent-encoding is a client error. */
+function decodePath(value) {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    throw Object.assign(new Error('文件路径无效'), { statusCode: 400 })
+  }
+}
+
 /** Same-origin guard for browser callers that send an Origin header. */
 function sameOrigin(req) {
   const origin = req.headers.origin
@@ -150,10 +159,13 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
   /** Generate advice for one stored record. */
   const generateAndSave = async (personId, recordId) => {
     const person = await store.getPerson(personId)
-    if (person === undefined) throw new Error('成员不存在')
+    if (person === undefined) {
+      store.personDir(personId)
+      throw Object.assign(new Error('成员不存在'), { statusCode: 404 })
+    }
     const records = await store.listRecords(personId)
     const record = records.find((entry) => entry.id === recordId)
-    if (record === undefined) throw new Error('记录不存在')
+    if (record === undefined) throw Object.assign(new Error('记录不存在'), { statusCode: 404 })
     const advice = await advisor.generateAdvice({ person, record, records })
     await store.saveAdvice(personId, advice)
     return advice
@@ -276,7 +288,7 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
   const handleMemoryFile = async (req, res, pathname) => {
     if (memory === undefined) throw Object.assign(new Error('长期记忆功能未启用'), { statusCode: 500 })
     const prefix = '/health-manager/api/memory/file/'
-    const rest = decodeURIComponent(pathname.slice(prefix.length))
+    const rest = decodePath(pathname.slice(prefix.length))
     const slash = rest.indexOf('/')
     if (slash <= 0) throw Object.assign(new Error('文件路径无效'), { statusCode: 400 })
     const personId = rest.slice(0, slash)
@@ -358,6 +370,9 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
     const buffer = await readBody(req, maxBytes)
     if (buffer.length === 0) throw Object.assign(new Error('上传的文件为空'), { statusCode: 400 })
     const mime = mediaTypeOf(fileName, req.headers['content-type'])
+    if (mime.startsWith('image/') && !IMAGE_TYPES.has(mime)) {
+      throw Object.assign(new Error(`不支持的图片格式：${mime}`), { statusCode: 400 })
+    }
     const dateHeader = String(req.headers['x-hm-date'] ?? '')
     const date = isDateText(dateHeader) ? dateHeader : undefined
     const stored = await store.saveReportFile(personId, fileName, buffer, date ?? localDate())
@@ -394,12 +409,26 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
   /** Handle archived file download. */
   const handleFile = async (req, res, pathname) => {
     const prefix = '/health-manager/api/file/'
-    const rest = decodeURIComponent(pathname.slice(prefix.length))
+    const rest = decodePath(pathname.slice(prefix.length))
     const slash = rest.indexOf('/')
     if (slash <= 0) throw Object.assign(new Error('文件路径无效'), { statusCode: 400 })
     const personId = rest.slice(0, slash)
     const relative = rest.slice(slash + 1)
-    const file = await store.readReportFile(personId, relative)
+    let file
+    try {
+      file = await store.readReportFile(personId, relative)
+    } catch (error) {
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : 0
+      const message = error instanceof Error ? error.message : String(error)
+      if (error?.code === 'ENOENT' || statusCode === 404) {
+        throw Object.assign(new Error('文件不存在或已被删除'), { statusCode: 404 })
+      }
+      if (statusCode === 400) {
+        throw Object.assign(new Error(message === '无效的成员 ID' ? '成员参数无效' : '文件路径无效'), { statusCode: 400 })
+      }
+      // Never echo filesystem paths or internal errors to the client.
+      throw Object.assign(new Error('读取文件失败'), { statusCode: 500 })
+    }
     const encoded = encodeURIComponent(file.name)
     res.writeHead(200, {
       'content-type': file.mime,
@@ -453,6 +482,11 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
       }
       case 'record.list': {
         if (typeof payload?.personId !== 'string') throw Object.assign(new Error('缺少成员 ID'), { statusCode: 400 })
+        const person = await store.getPerson(payload.personId)
+        if (person === undefined) {
+          store.personDir(payload.personId)
+          throw Object.assign(new Error('成员不存在'), { statusCode: 404 })
+        }
         const records = await store.listRecords(payload.personId)
         return sendJson(res, 200, { ok: true, data: { records } })
       }
@@ -480,15 +514,19 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
         const routes = []
         const warnings = []
         const reportPaths = []
+        // Validate every image before persisting anything, so a bad item
+        // later in the list cannot leave orphan files behind.
         for (const item of list) {
           const mediaType = String(item?.mediaType ?? '')
           if (!IMAGE_TYPES.has(mediaType)) throw Object.assign(new Error(`不支持的图片格式：${mediaType || '未知'}`), { statusCode: 400 })
           const data = Buffer.from(String(item?.base64 ?? ''), 'base64')
           if (data.length === 0) throw Object.assign(new Error('图片内容为空'), { statusCode: 400 })
           const name = safeFileName(String(item?.name ?? 'report-image.jpg'))
-          const stored = await store.saveReportFile(payload.personId, name, data, isDateText(payload?.date) ? payload.date : localDate())
-          reportPaths.push(stored.reportPath)
           routes.push({ data, mediaType, name })
+        }
+        for (const route of routes) {
+          const stored = await store.saveReportFile(payload.personId, route.name, route.data, isDateText(payload?.date) ? payload.date : localDate())
+          reportPaths.push(stored.reportPath)
         }
         const extraction = await advisor.extractReport({ images: routes })
         const draft = await buildDraft({
