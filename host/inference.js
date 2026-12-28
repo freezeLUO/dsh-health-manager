@@ -19,6 +19,9 @@ const HYPOTHESES_FILE = 'hypotheses.json'
 const DEFAULT_DEBOUNCE_MS = 1500
 const DEFAULT_MAX_HYPOTHESES = 5
 const MAX_EVIDENCE = 4
+// Reasoning-capable models spend output tokens before the JSON answer; a
+// 2800-token cap truncated the JSON mid-object on deepseek-v4.1-flash.
+const INFERENCE_MAX_TOKENS = 12000
 const URGENCIES = ['emergency', 'urgent', 'see-doctor', 'self-monitor', 'insufficient']
 const CONFIDENCES = ['low', 'moderate', 'high']
 const URGENCY_RANK = { emergency: 0, urgent: 1, 'see-doctor': 2, 'self-monitor': 3, insufficient: 4 }
@@ -519,7 +522,7 @@ export class HealthInference {
         const raw = await this.advisor.complete({
           system: SYSTEM_PROMPT,
           user: prompt,
-          maxTokens: 2800,
+          maxTokens: INFERENCE_MAX_TOKENS,
           signal: controller.signal,
           sessionId: `health-manager:${personId}:hypotheses`,
         })

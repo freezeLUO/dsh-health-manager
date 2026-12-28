@@ -417,15 +417,22 @@ export class HealthAdvisor {
       })
       let text = ''
       let failure
+      let finishKind = ''
       for await (const chunk of stream) {
         if (chunk.type === 'text-delta') text += chunk.text
-        else if (chunk.type === 'finish' && (chunk.reason?.kind === 'error' || chunk.reason?.kind === 'aborted')) failure = chunk.reason.failure
+        else if (chunk.type === 'finish') {
+          finishKind = typeof chunk.reason?.kind === 'string' ? chunk.reason.kind : ''
+          if (chunk.reason?.kind === 'error' || chunk.reason?.kind === 'aborted') failure = chunk.reason.failure
+        }
       }
       if (failure !== undefined) {
         const message = typeof failure?.message === 'string' && failure.message.length > 0 ? failure.message : '模型调用失败'
         throw llmCallError(timedOut ? '模型请求超时' : message, timedOut ? 'TIMEOUT' : failure?.code)
       }
       if (timedOut) throw llmCallError('模型请求超时', 'TIMEOUT')
+      if (finishKind === 'max-tokens') {
+        throw llmCallError('模型输出达到单次长度上限，内容不完整', 'OUTPUT_TRUNCATED')
+      }
       return text
     } catch (error) {
       if (timedOut) throw llmCallError('模型请求超时', 'TIMEOUT')

@@ -284,6 +284,12 @@ const errorAnalysisMemory = {
   questions: [],
   analysis: { status: 'error', updatedAt: '2026-12-24 18:21:00', error: '模型请求超时（30s）' },
 }
+const doneEmptyMemory = {
+  ...memoryBase,
+  analysis: { status: 'done', updatedAt: '2026-12-24 18:21:00', startedAt: '2026-12-24 18:20:05', model: 'deepseek-account/deepseek-flash' },
+  summary: '',
+  questions: [],
+}
 const noop = () => {}
 const cases = [
   ['HealthPanel default', () => panel()],
@@ -319,6 +325,7 @@ const cases = [
   ['HypothesesTab pending', () => { stateQueue = []; return components.HypothesesTab({ personId: person.id, memory: pendingMemory, memoryError: '', onRefresh: noop, onState: () => true, showNotice: noop }) }],
   ['HypothesesTab running empty', () => { stateQueue = []; return components.HypothesesTab({ personId: person.id, memory: runningMemory, memoryError: '', onRefresh: noop, onState: () => true, showNotice: noop }) }],
   ['HypothesesTab analysis error', () => { stateQueue = []; return components.HypothesesTab({ personId: person.id, memory: errorAnalysisMemory, memoryError: '', onRefresh: noop, onState: () => true, showNotice: noop }) }],
+  ['HypothesesTab done empty', () => { stateQueue = []; return components.HypothesesTab({ personId: person.id, memory: doneEmptyMemory, memoryError: '', onRefresh: noop, onState: () => true, showNotice: noop }) }],
   ['HypothesisCard feedback pending', () => { stateQueue = []; return components.HypothesisCard({ hypothesis: hypotheses[0], busy: false, feedbackBusy: 'h_000000000001:helpful', onFeedback: noop }) }],
 ]
 
@@ -507,7 +514,7 @@ console.log('hypotheses rendering')
   check('cannot-miss and when-to-seek-care sections render', richText.includes('需要医生留意排除的情况（不能漏掉）') && richText.includes('需立即急诊排除脑血管急症') && richText.includes('何时需要就医') && richText.includes('头痛突然加重或持续不缓解'))
   check('feedback buttons render for every hypothesis', ['符合我的情况', '不太对', '医生已确认', '已排除'].every((label) => richText.includes(label)))
   check('existing feedback is reflected on the buttons', richText.includes('✓ 符合我的情况') && richText.includes('✓ 医生已确认') && richText.includes('已反馈：符合我的情况') && richText.includes('已反馈：医生已确认'))
-  check('rich hypotheses do not show the empty state', !richText.includes('这次评估没有发现足够证据'))
+  check('rich hypotheses do not show the empty state', !richText.includes('暂未评估出风险'))
 
   const globalAlertsText = collect(() => components.HypothesesTab({ personId: person.id, memory: richMemory, memoryError: '', onRefresh: noop, onState: () => true, showNotice: noop, globalAlerts: true }))
   check('globalAlerts avoids duplicating the panel-level alert banner', !globalAlertsText.includes('紧急提醒：请立即联系急救或前往急诊') && globalAlertsText.includes('记录中出现胸痛') === false && globalAlertsText.includes('可能与血压波动或紧张性头痛有关'))
@@ -523,6 +530,9 @@ console.log('hypotheses rendering')
 
   const errorText = collect(() => components.HypothesesTab({ personId: person.id, memory: errorAnalysisMemory, memoryError: '', onRefresh: noop, onState: () => true, showNotice: noop }))
   check('analysis error shows reason and retry guidance', errorText.includes('评估暂未完成') && errorText.includes('模型请求超时（30s）') && errorText.includes('本次评估没有完成，暂时没有新的可能方向') && errorText.includes('重新评估'))
+
+  const doneEmptyText = collect(() => components.HypothesesTab({ personId: person.id, memory: doneEmptyMemory, memoryError: '', onRefresh: noop, onState: () => true, showNotice: noop }))
+  check('completed analysis with no risks says so explicitly', doneEmptyText.includes('评估已完成') && doneEmptyText.includes('暂未评估出风险。') && !doneEmptyText.includes('评估暂未完成'))
 
   const loadingText = collect(() => components.HypothesesTab({ personId: person.id, memory: null, memoryError: '', onRefresh: noop, onState: () => true, showNotice: noop }))
   check('hypotheses loading state', loadingText.includes('正在加载评估结果'))

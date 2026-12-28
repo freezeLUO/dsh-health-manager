@@ -260,6 +260,7 @@ async function testEngine() {
     const first = await inference.getState(alice.id)
     check('stub model was called once', advisor.state.calls.length === 1)
     check('background model call carries a session id', advisor.state.calls[0].sessionId === `health-manager:${alice.id}:hypotheses`)
+    check('background model call reserves room for reasoning plus full JSON', advisor.state.calls[0].maxTokens === 12000, String(advisor.state.calls[0].maxTokens))
     check('prompt names member, evidence ids and alert', advisor.state.calls[0].user.includes(fatigue.id) && advisor.state.calls[0].user.includes(record.id) && advisor.state.calls[0].user.includes('胸痛'))
     check('prompt is de-identified (no real member name)', !advisor.state.calls[0].user.includes(alice.name) && advisor.state.calls[0].user.includes('匿名成员'))
     check('prompt includes safety system instructions', advisor.state.calls[0].system.includes('不是医生') && advisor.state.calls[0].system.includes('不得编造'))

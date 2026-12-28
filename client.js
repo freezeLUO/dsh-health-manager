@@ -1646,7 +1646,7 @@ window.__ModuleLoader__.load({
         hypotheses.length === 0
           ? h('div', { style: S.card },
             h('div', { style: { fontSize: 13, marginBottom: 4 } },
-              status === 'done' ? '这次评估没有发现足够证据支持某个明确方向。'
+              status === 'done' ? '暂未评估出风险。'
                 : autoBusy ? '正在评估，完成后会在这里列出可能的方向与依据。'
                   : status === 'error' ? '本次评估没有完成，暂时没有新的可能方向；可以点击「重新评估」重试。'
                     : '还没有可展示的评估结果。'),

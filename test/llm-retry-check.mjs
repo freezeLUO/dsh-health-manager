@@ -38,6 +38,13 @@ function successStream(text) {
   })()
 }
 
+function truncatedStream(text) {
+  return (async function* () {
+    yield { type: 'text-delta', index: 0, text }
+    yield { type: 'finish', reason: { kind: 'max-tokens' } }
+  })()
+}
+
 async function testCompleteRetries() {
   console.log('complete retries direct LLM calls')
   const { advisor, calls } = makeAdvisor((call) => (call === 1 ? failureStream('RATE_LIMIT', '模型繁忙') : successStream('重试成功')))
@@ -65,6 +72,15 @@ async function testCompleteRetries() {
     authError = error
   }
   check('non-retryable AUTH fails immediately without extra attempts', authAdvisor.calls.length === 1 && authError?.message === 'bad key' && authError?.code === 'AUTH')
+
+  const truncatedAdvisor = makeAdvisor(() => truncatedStream('{"summary":"写到一半'))
+  let truncatedError
+  try {
+    await truncatedAdvisor.advisor.complete({ system: 's', user: 'u', maxTokens: 100 })
+  } catch (error) {
+    truncatedError = error
+  }
+  check('max-tokens completion reports truncation instead of invalid JSON', truncatedAdvisor.calls.length === 1 && truncatedError?.code === 'OUTPUT_TRUNCATED' && /长度上限/.test(truncatedError?.message || ''), `${truncatedAdvisor.calls.length} / ${truncatedError?.message} / ${truncatedError?.code}`)
 }
 
 async function testAdviceTokenBudget() {
