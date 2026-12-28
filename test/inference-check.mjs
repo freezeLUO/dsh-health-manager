@@ -113,6 +113,8 @@ function testRules() {
     return alerts.length === 1 && alerts[0].ruleId === 'blood-pressure-crisis'
   })())
   check('pattern-based past resolved symptoms are muted', ['去年呼吸困难过。', '去年心口痛过，今年没事了。', '去年呼吸困难，现在好了。', '以前一侧肢体无力过，后来恢复了。', '去年流了很多血，现在好了。'].every((text) => evaluate([event('m_10e', TODAY, text)]).length === 0))
+  check('bare 不/未 negates following symptom terms', ['不胸闷。', '不胸痛。', '未呕血。', '从未胸痛过。', '未出现呼吸困难。', '不咳嗽，不发热。'].every((text) => evaluate([event('m_10f', TODAY, text)]).length === 0))
+  check('bare 不/未 negation does not hide real symptoms', ['胸闷。', '胸痛。', '呕血。'].every((text) => evaluate([event('m_10g', TODAY, text)]).length > 0))
 
   const stroke = evaluate([event('m_11', TODAY, '突然说话不清，一侧无力，嘴角歪斜。')])
   check('stroke signs are emergency', stroke.some((alert) => alert.ruleId === 'stroke-signs' && alert.severity === 'emergency'))
@@ -141,6 +143,9 @@ function testRules() {
   check('temperature 39.5 is urgent', evaluate([event('m_26', TODAY, '体温 39.5℃。')]).some((alert) => alert.ruleId === 'high-fever' && alert.severity === 'urgent'))
   check('high fever with neck stiffness is emergency', evaluate([event('m_27', TODAY, '高热，伴颈项强直和剧烈头痛。')]).some((alert) => alert.ruleId === 'high-fever' && alert.severity === 'emergency'))
   check('fever 39.2 with neck stiffness is emergency', evaluate([event('m_27a', TODAY, '体温 39.2℃ 伴脖子硬。')]).some((alert) => alert.ruleId === 'high-fever' && alert.severity === 'emergency'))
+  check('negated or resolved fever wording does not trigger high-fever', ['无发热，只有皮疹', '没有发烧，起了皮疹', '否认发热，有皮疹', '未发热，但起了皮疹', '不发烧，但出了皮疹', '发热已退，只有皮疹', '高热已退，只有皮疹', '高温已退，只有皮疹'].every((text) => !evaluate([event('m_27b', TODAY, text)]).some((alert) => alert.ruleId === 'high-fever')))
+  check('normal temperature with a danger sign is not high-fever', !evaluate([event('m_27c', TODAY, '体温 36.5℃ 伴皮疹。')]).some((alert) => alert.ruleId === 'high-fever'))
+  check('active fever wording with a danger sign is emergency', ['发热伴皮疹。', '发烧，起了皮疹。', '体温 38.2℃ 伴皮疹。'].every((text) => evaluate([event('m_27d', TODAY, text)]).some((alert) => alert.ruleId === 'high-fever' && alert.severity === 'emergency')))
 
   const old = evaluate([event('m_28', '2026-11-01', '当时胸痛出冷汗，后来去医院了。')])
   check('old events do not keep firing alerts', old.length === 0)

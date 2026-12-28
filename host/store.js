@@ -64,6 +64,11 @@ function shortId(prefix) {
   return `${prefix}_${randomUUID().replace(/-/g, '').slice(0, 10)}`
 }
 
+/** Create an error carrying an HTTP status code. */
+function httpError(message, statusCode) {
+  return Object.assign(new Error(message), { statusCode })
+}
+
 /** Remove characters Windows forbids in file names and bound the length. */
 export function safeFileName(name) {
   const cleaned = String(name ?? '')
@@ -121,7 +126,7 @@ export class HealthStore {
 
   /** Absolute directory of one person. */
   personDir(personId) {
-    if (!ID_PATTERN.test(personId)) throw new Error('无效的成员 ID')
+    if (!ID_PATTERN.test(personId)) throw httpError('无效的成员 ID', 400)
     return join(this.dataDir, personId)
   }
 
@@ -129,7 +134,17 @@ export class HealthStore {
   resolveInside(personId, relative) {
     const base = this.personDir(personId)
     const target = resolve(base, String(relative ?? ''))
-    if (target !== base && !target.startsWith(`${base}${sep}`)) throw new Error('非法的文件路径')
+    if (target !== base && !target.startsWith(`${base}${sep}`)) throw httpError('非法的文件路径', 400)
+    return target
+  }
+
+  /** Resolve a path inside the person's reports directory, refusing traversal. */
+  resolveReportPath(personId, relative) {
+    const base = join(this.personDir(personId), 'reports')
+    const value = typeof relative === 'string' ? relative : ''
+    if (value.length === 0) throw httpError('文件路径无效', 400)
+    const target = resolve(this.personDir(personId), value)
+    if (target === base || !target.startsWith(`${base}${sep}`)) throw httpError('文件路径无效', 400)
     return target
   }
 
@@ -182,10 +197,10 @@ export class HealthStore {
   async createPerson(input) {
     return await this.mutex.run(async () => {
       const name = String(input?.name ?? '').trim()
-      if (name.length === 0) throw new Error('请填写成员姓名')
-      if (name.length > 40) throw new Error('姓名过长')
+      if (name.length === 0) throw httpError('请填写成员姓名', 400)
+      if (name.length > 40) throw httpError('姓名过长', 400)
       const existing = await this.listPeople()
-      if (existing.some((person) => person.name === name)) throw new Error(`已存在名为「${name}」的成员`)
+      if (existing.some((person) => person.name === name)) throw httpError(`已存在名为「${name}」的成员`, 400)
       const id = `p_${randomUUID().replace(/-/g, '').slice(0, 10)}`
       const now = new Date()
       const person = {
@@ -209,12 +224,12 @@ export class HealthStore {
   async updatePerson(personId, patch) {
     return await this.mutex.run(async () => {
       const health = await this.readHealth(personId)
-      if (health === undefined) throw new Error('成员不存在')
+      if (health === undefined) throw httpError('成员不存在', 404)
       const person = health.person
       if (typeof patch?.name === 'string' && patch.name.trim().length > 0) {
         const name = patch.name.trim().slice(0, 40)
         const people = await this.listPeople()
-        if (people.some((entry) => entry.id !== personId && entry.name === name)) throw new Error(`已存在名为「${name}」的成员`)
+        if (people.some((entry) => entry.id !== personId && entry.name === name)) throw httpError(`已存在名为「${name}」的成员`, 400)
         person.name = name
       }
       if (patch?.sex === 'male' || patch?.sex === 'female' || patch?.sex === 'unknown') person.sex = patch.sex
@@ -261,7 +276,15 @@ export class HealthStore {
   async addRecord(personId, input) {
     return await this.mutex.run(async () => {
       const health = await this.readHealth(personId)
-      if (health === undefined) throw new Error('成员不存在')
+      if (health === undefined) throw httpError('成员不存在', 404)
+      const source = input?.source
+      if (source !== undefined && source !== null && typeof source === 'object') {
+        for (const candidate of [source.reportPath, ...(Array.isArray(source.reportPaths) ? source.reportPaths : [])]) {
+          if (candidate === undefined) continue
+          if (typeof candidate !== 'string') throw httpError('报告文件路径无效', 400)
+          this.resolveReportPath(personId, candidate)
+        }
+      }
       const person = health.person
       const kind = input?.kind === 'daily' ? 'daily' : 'checkup'
       const date = isDateText(input?.date) ? input.date : localDate()
@@ -314,18 +337,26 @@ export class HealthStore {
   /** Delete one record and the advice generated for it. */
   async deleteRecord(personId, recordId) {
     return await this.mutex.run(async () => {
-      if (!RECORD_ID_PATTERN.test(String(recordId))) throw new Error('无效的记录 ID')
+      if (!RECORD_ID_PATTERN.test(String(recordId))) throw httpError('无效的记录 ID', 400)
       const health = await this.readHealth(personId)
-      if (health === undefined) throw new Error('成员不存在')
+      if (health === undefined) throw httpError('成员不存在', 404)
       const index = health.records.findIndex((record) => record.id === recordId)
-      if (index < 0) throw new Error('记录不存在')
+      if (index < 0) throw httpError('记录不存在', 404)
       const [removed] = health.records.splice(index, 1)
       health.advices = health.advices.filter((advice) => advice.recordId !== recordId)
-      if (removed?.source?.reportPath !== undefined) {
-        await rm(this.resolveInside(personId, removed.source.reportPath), { force: true }).catch(() => {})
+      const removeReport = async (relative) => {
+        if (typeof relative !== 'string' || relative.length === 0) return
+        let target
+        try {
+          target = this.resolveReportPath(personId, relative)
+        } catch {
+          return
+        }
+        await rm(target, { force: true }).catch(() => {})
       }
-      for (const path of removed?.source?.reportPaths ?? []) {
-        if (typeof path === 'string') await rm(this.resolveInside(personId, path), { force: true }).catch(() => {})
+      if (removed?.source?.reportPath !== undefined) await removeReport(removed.source.reportPath)
+      if (Array.isArray(removed?.source?.reportPaths)) {
+        for (const path of removed.source.reportPaths) await removeReport(path)
       }
       await this.writeHealth(personId, health)
       return true
@@ -336,7 +367,7 @@ export class HealthStore {
   async saveAdvice(personId, advice) {
     return await this.mutex.run(async () => {
       const health = await this.readHealth(personId)
-      if (health === undefined) throw new Error('成员不存在')
+      if (health === undefined) throw httpError('成员不存在', 404)
       const stored = { ...advice, id: ADVICE_ID_PATTERN.test(String(advice?.id)) ? advice.id : shortId('a'), personId }
       health.advices.push(stored)
       health.advices.sort((left, right) => String(left.createdAt ?? '').localeCompare(String(right.createdAt ?? '')))
@@ -365,7 +396,7 @@ export class HealthStore {
   /** Archive one uploaded report file and return its stored metadata. */
   async saveReportFile(personId, originalName, bytes, date) {
     const health = await this.readHealth(personId)
-    if (health === undefined) throw new Error('成员不存在')
+    if (health === undefined) throw httpError('成员不存在', 404)
     const directory = this.personDir(personId)
     await mkdir(join(directory, 'reports'), { recursive: true })
     const base = safeFileName(originalName)
@@ -391,9 +422,15 @@ export class HealthStore {
 
   /** Read an archived report for download. */
   async readReportFile(personId, relative) {
-    const absolute = this.resolveInside(personId, relative)
-    const info = await stat(absolute)
-    if (!info.isFile()) throw new Error('文件不存在')
+    const absolute = this.resolveReportPath(personId, relative)
+    let info
+    try {
+      info = await stat(absolute)
+    } catch (error) {
+      if (error?.code === 'ENOENT') throw httpError('文件不存在或已被删除', 404)
+      throw error
+    }
+    if (!info.isFile()) throw httpError('文件不存在或已被删除', 404)
     return { data: await readFile(absolute), name: relative.split('/').at(-1) ?? 'report', mime: guessMime(absolute) }
   }
 
