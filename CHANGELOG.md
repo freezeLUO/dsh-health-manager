@@ -2,6 +2,13 @@
 
 本项目的显著变更记录在此。每个版本的完整发布说明、安装包与校验值见 [GitHub Releases](https://github.com/freezeLUO/dsh-health-manager/releases)；版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.5.6] – 2026-12-29
+
+- 体检报告识别质量检查与原文证据：为每个体检指标自动匹配报告原文中的证据句，并在 LLM（大语言模型）识别结果中把证据规范化为 {quote, page, source}，新增报告质量评分与问题列表，覆盖空报告、缺失证据、单位/范围推断、单位不匹配、可疑数值、范围冲突、重复指标等情况，前端在识别草稿中展示证据与质量提示。
+- 指标趋势对比：按指标聚合历史记录，计算最近两次的差值、变化百分比与趋势（up/down/stable/changed），并保留最多 24 个历史点。支持状态变化与异常项的排序展示；API 新增 indicators.compare，并将结果整合进成员详情。前端新增指标趋势对比视图。
+- 复查待办与就医摘要导出：新增 followups.js：异常体检指标自动生成复查提醒（高压/偏高 30 天高优先级、偏低/异常 60 天中优先级），并去重；支持手动增删改查、完成/取消/重新打开及逾期统计。新增 visit-summary.js：按时间窗口生成包含成员信息、趋势、异常指标、用药、风险提醒、复查待办与近期记录摘要的就医摘要，支持 Markdown/HTML 导出，HTML 可打印且对内容做转义、避免泄漏私人备注与报告原文。API 与前端已接入复查待办面板及摘要导出。
+
+
 ## [0.5.5] – 2026-12-28
 
 - 适配 DSH 深色主题：主按钮改用 `--dsw-alias-button-primary-fill` / `--dsw-alias-button-primary-hover` 与 `--dsw-alias-label-primary-foreground`，修复「添加」「上传体检报告」等按钮在深色模式下白底白字、文字不可读的问题；悬停通过 CSS 变量保留自定义选中底色，并补充键盘焦点与原生 `disabled` 状态。

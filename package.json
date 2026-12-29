@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-health-manager",
-  "version": "0.5.5",
+  "version": "0.5.6",
   "description": "DeepSeek Harness 健康管理插件：多成员体检报告识别、长期健康记忆、带证据的风险假设、长寿管理建议与只读 Agent 深度分析。",
   "license": "MIT",
   "author": "yanjie098",
