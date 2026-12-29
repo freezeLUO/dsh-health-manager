@@ -27,6 +27,7 @@ const CHECKS = [
   'deep-core-check.mjs',
   'deep-tools-check.mjs',
   'deep-ui-check.mjs',
+  'insights-followup-check.mjs',
   'integration-check.mjs',
 ]
 

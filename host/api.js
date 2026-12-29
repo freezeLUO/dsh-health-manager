@@ -17,6 +17,9 @@ import { buildIndicator } from './indicators.js'
 import { renderPdfPages } from './pdf-images.js'
 import { describeMemoryMaterial } from './memory-ai.js'
 import { CATEGORY_LABELS } from './memory.js'
+import { assessReportQuality, compareIndicators, normalizeIndicatorEvidence } from './health-insights.js'
+import { followupSummary, suggestFollowups } from './followups.js'
+import { buildVisitSummary } from './visit-summary.js'
 
 const JSON_LIMIT = 24 * 1024 * 1024
 const MAX_IMAGES = 6
@@ -101,10 +104,11 @@ function mediaTypeOf(fileName, declared) {
 }
 
 /** Person summary used by the panel landing state. */
-function summarizePerson(person, records, advice) {
+function summarizePerson(person, records, advice, followups = []) {
   const checkups = records.filter((record) => record.kind === 'checkup')
   const daily = records.filter((record) => record.kind === 'daily')
   const latest = records.at(-1)
+  const followUp = followupSummary(followups)
   return {
     id: person.id,
     name: person.name,
@@ -122,12 +126,22 @@ function summarizePerson(person, records, advice) {
     lastRecordAt: latest?.createdAt,
     abnormalLatest: latest?.abnormalCount ?? 0,
     adviceDate: advice?.recordDate,
+    followupOpen: followUp.open,
+    followupOverdue: followUp.overdue,
+    followupDueSoon: followUp.dueSoon,
+    nextFollowupDue: followUp.nextDueDate,
   }
 }
 
 /** Normalize one model-extracted indicator row into a confirm-form row. */
-function draftRow(row, person) {
+function draftRow(row, person, rawText) {
   const indicator = buildIndicator(row.name, row.value, row.unit, row.refLow, row.refHigh, person?.sex === 'female' ? 'female' : person?.sex === 'male' ? 'male' : undefined)
+  const unitMissing = row.unit === undefined || row.unit === null || String(row.unit).trim().length === 0
+  const rangeMissing = (row.refLow === undefined || row.refLow === null || String(row.refLow).trim() === '')
+    && (row.refHigh === undefined || row.refHigh === null || String(row.refHigh).trim() === '')
+  const unitInferred = unitMissing && Boolean(indicator.unit)
+  const rangeInferred = rangeMissing && (indicator.refLow !== undefined || indicator.refHigh !== undefined)
+  const evidence = normalizeIndicatorEvidence({ ...indicator, evidence: row.evidence }, rawText)
   return {
     key: indicator.key,
     name: indicator.name,
@@ -137,6 +151,9 @@ function draftRow(row, person) {
     ...(indicator.refHigh === undefined ? {} : { refHigh: indicator.refHigh }),
     status: indicator.status,
     group: indicator.group,
+    ...(evidence === undefined ? {} : { evidence }),
+    ...(unitInferred ? { unitInferred: true } : {}),
+    ...(rangeInferred ? { rangeInferred: true } : {}),
   }
 }
 
@@ -327,12 +344,13 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
       if (row === null || typeof row !== 'object') continue
       const name = String(row.name ?? '').trim()
       if (name.length === 0) continue
-      const normalized = draftRow({ ...row, name }, person)
+      const normalized = draftRow({ ...row, name }, person, rawText)
       rows.push(normalized)
       if (normalized.key.startsWith('custom:')) unmatched.push(name)
     }
     if (unmatched.length > 0) warnings.push(`有 ${unmatched.length} 项指标未匹配内置指标库（将按自定义指标保存）：${unmatched.slice(0, 8).join('、')}`)
     if (rows.length === 0) warnings.push('模型没有提取到结构化指标，你可以手动添加后再保存')
+    const quality = assessReportQuality(rows, { rawText, kind: 'checkup' })
     const reportDate = isDateText(date)
       ? date
       : isDateText(extraction?.reportDate)
@@ -347,6 +365,7 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
       institution: typeof extraction?.institution === 'string' ? extraction.institution.slice(0, 120) : '',
       summary: typeof extraction?.summary === 'string' ? extraction.summary.slice(0, 3000) : '',
       indicators: rows,
+      quality,
       warnings,
       source,
       ...(typeof rawText === 'string' && rawText.length > 0 ? { rawText: rawText.slice(0, 20000) } : {}),
@@ -477,8 +496,9 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
         if (person === undefined) throw Object.assign(new Error('成员不存在'), { statusCode: 404 })
         const records = await store.listRecords(payload.id)
         const advice = await store.latestAdvice(payload.id)
+        const followups = await store.listFollowups(payload.id)
         const model = await advisor.resolveModel().catch(() => undefined)
-        return sendJson(res, 200, { ok: true, data: { person, records, advice, model } })
+        return sendJson(res, 200, { ok: true, data: { person, records, advice, model, followups, followupSummary: followupSummary(followups), comparison: compareIndicators(records) } })
       }
       case 'record.list': {
         if (typeof payload?.personId !== 'string') throw Object.assign(new Error('缺少成员 ID'), { statusCode: 400 })
@@ -550,6 +570,7 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
           source: payload.source,
           rawText: payload.rawText,
         })
+        const followups = await store.addSuggestedFollowups(person.id, suggestFollowups(record))
         let advice
         const warnings = []
         if (payload.generateAdvice !== false) {
@@ -560,7 +581,7 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
           }
         }
         await nudgeInference(person.id)
-        return sendJson(res, 200, { ok: true, data: { person, record, advice, warnings } })
+        return sendJson(res, 200, { ok: true, data: { person, record, advice, warnings, followups } })
       }
       case 'record.add': {
         if (typeof payload?.personId !== 'string') throw Object.assign(new Error('缺少成员 ID'), { statusCode: 400 })
@@ -572,6 +593,7 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
           source: payload.source ?? { type: 'manual' },
           summary: payload.summary,
         })
+        const followups = await store.addSuggestedFollowups(person.id, suggestFollowups(record))
         let advice
         const warnings = []
         if (payload.generateAdvice !== false) {
@@ -582,7 +604,7 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
           }
         }
         await nudgeInference(person.id)
-        return sendJson(res, 200, { ok: true, data: { person, record, advice, warnings } })
+        return sendJson(res, 200, { ok: true, data: { person, record, advice, warnings, followups } })
       }
       case 'record.delete': {
         if (typeof payload?.personId !== 'string' || typeof payload?.recordId !== 'string') {
@@ -608,6 +630,85 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
         }
         const advice = await store.getAdvice(payload.personId, payload.adviceId)
         return sendJson(res, 200, { ok: true, data: { advice } })
+      }
+      case 'followup.list': {
+        if (typeof payload?.personId !== 'string') throw Object.assign(new Error('缺少成员 ID'), { statusCode: 400 })
+        const person = await store.getPerson(payload.personId)
+        if (person === undefined) throw Object.assign(new Error('成员不存在'), { statusCode: 404 })
+        const followups = await store.listFollowups(payload.personId)
+        return sendJson(res, 200, { ok: true, data: { followups, summary: followupSummary(followups) } })
+      }
+      case 'followup.create': {
+        if (typeof payload?.personId !== 'string') throw Object.assign(new Error('缺少成员 ID'), { statusCode: 400 })
+        const followup = await store.addFollowup(payload.personId, payload)
+        const followups = await store.listFollowups(payload.personId)
+        return sendJson(res, 200, { ok: true, data: { followup, followups, summary: followupSummary(followups) } })
+      }
+      case 'followup.update': {
+        if (typeof payload?.personId !== 'string' || typeof payload?.followupId !== 'string') {
+          throw Object.assign(new Error('缺少参数'), { statusCode: 400 })
+        }
+        const patch = payload.patch !== null && typeof payload.patch === 'object'
+          ? payload.patch
+          : {
+              ...(payload.title !== undefined ? { title: payload.title } : {}),
+              ...(payload.dueDate !== undefined ? { dueDate: payload.dueDate } : {}),
+              ...(payload.priority !== undefined ? { priority: payload.priority } : {}),
+              ...(payload.status !== undefined ? { status: payload.status } : {}),
+              ...(payload.notes !== undefined ? { notes: payload.notes } : {}),
+              ...(payload.indicatorName !== undefined ? { indicatorName: payload.indicatorName } : {}),
+            }
+        const followup = await store.updateFollowup(payload.personId, payload.followupId, patch)
+        const followups = await store.listFollowups(payload.personId)
+        return sendJson(res, 200, { ok: true, data: { followup, followups, summary: followupSummary(followups) } })
+      }
+      case 'followup.delete': {
+        if (typeof payload?.personId !== 'string' || typeof payload?.followupId !== 'string') {
+          throw Object.assign(new Error('缺少参数'), { statusCode: 400 })
+        }
+        await store.deleteFollowup(payload.personId, payload.followupId)
+        const followups = await store.listFollowups(payload.personId)
+        return sendJson(res, 200, { ok: true, data: { deleted: true, followups, summary: followupSummary(followups) } })
+      }
+      case 'indicators.compare': {
+        if (typeof payload?.personId !== 'string') throw Object.assign(new Error('缺少成员 ID'), { statusCode: 400 })
+        const person = await store.getPerson(payload.personId)
+        if (person === undefined) throw Object.assign(new Error('成员不存在'), { statusCode: 404 })
+        const records = await store.listRecords(payload.personId)
+        return sendJson(res, 200, { ok: true, data: { comparison: compareIndicators(records), today: localDate() } })
+      }
+      case 'summary.export': {
+        if (typeof payload?.personId !== 'string') throw Object.assign(new Error('缺少成员 ID'), { statusCode: 400 })
+        const person = await store.getPerson(payload.personId)
+        if (person === undefined) throw Object.assign(new Error('成员不存在'), { statusCode: 404 })
+        const records = await store.listRecords(payload.personId)
+        const followups = await store.listFollowups(payload.personId)
+        const advice = await store.latestAdvice(payload.personId)
+        let memoryEvents = []
+        if (memory !== undefined) {
+          try {
+            const listed = await memory.list(payload.personId, { limit: 200 })
+            memoryEvents = Array.isArray(listed?.events) ? listed.events : []
+          } catch {}
+        }
+        let inferenceState = { alerts: [], hypotheses: [] }
+        if (inference !== undefined) {
+          try {
+            const state = await inference.getState(payload.personId)
+            inferenceState = { alerts: state?.alerts ?? [], hypotheses: state?.hypotheses ?? [] }
+          } catch {}
+        }
+        const summary = buildVisitSummary({
+          person,
+          records,
+          memoryEvents,
+          inference: inferenceState,
+          followups,
+          advice,
+          days: payload.days,
+          today: localDate(),
+        })
+        return sendJson(res, 200, { ok: true, data: summary })
       }
       case 'memory.state': {
         if (typeof payload?.personId !== 'string') throw Object.assign(new Error('缺少成员参数'), { statusCode: 400 })
