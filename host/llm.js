@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto'
 import { ageFrom, localDate, localTimestamp } from './store.js'
 import { describeIndicators, formatRange, formatValue, seriesOf } from './indicators.js'
 import { SYSTEMS, frameworkText } from './longevity.js'
+import { normalizeEvidence } from './health-insights.js'
 
 const ADVICE_SYSTEM = `你是「长寿管理」体系的健康顾问。你的所有风险判断和建议必须基于下面给出的《长寿管理》框架：从 12 个身体系统出发解读体检与日常数据，指出哪些系统需要关注、为什么，并给出可执行的饮食、健身与补充监测建议。不得编造用户没有提供的数据；不做疾病诊断；风险提示使用「提示/建议就医确认」的措辞，并说明建议不能替代医生。
 
@@ -26,10 +27,11 @@ ${frameworkText()}
 - 全部使用简体中文；不要输出 JSON 以外的内容。`
 
 const EXTRACT_SYSTEM = `你是体检报告结构化助手。从用户提供的报告文本或图片中提取体检日期、体检机构和所有可识别的检验指标。只输出一个 JSON 对象，不要 markdown 代码块，不要解释：
-{"reportDate":"YYYY-MM-DD 或空字符串","institution":"体检机构或空字符串","indicators":[{"name":"报告中的指标名称","value":"数值或文字结果","unit":"单位或空字符串","refLow":数字或null,"refHigh":数字或null}],"summary":"报告结论或异常提示摘要"}
+{"reportDate":"YYYY-MM-DD 或空字符串","institution":"体检机构或空字符串","indicators":[{"name":"报告中的指标名称","value":"数值或文字结果","unit":"单位或空字符串","refLow":数字或null,"refHigh":数字或null,"evidence":"该指标在报告原文中的对应片段"}],"summary":"报告结论或异常提示摘要"}
 要求：
 - name 保留报告原文（可去掉多余空格），不要翻译；value 数字优先，不带单位；文字结果（如"阴性"）照抄；
 - refLow/refHigh 取报告给出的参考区间；报告没给就填 null，不要编造；
+- evidence 必须逐字摘录报告中该指标所在行或紧邻片段（含指标名、结果、单位、参考范围中可见的部分），不要改写、不要推测；找不到原文片段就填空字符串，便于用户核对；
 - 尽量提取全部表格项目：血常规、尿常规、肝功能、肾功能、血脂、血糖、甲状腺、炎症、免疫、维生素、体测等，不要漏项；
 - 只输出 JSON。`
 
@@ -176,7 +178,11 @@ function normalizeExtraction(parsed) {
   return {
     reportDate: /^\d{4}-\d{2}-\d{2}$/.test(String(parsed.reportDate ?? '')) ? String(parsed.reportDate) : undefined,
     institution: typeof parsed.institution === 'string' ? parsed.institution.slice(0, 120) : undefined,
-    indicators: parsed.indicators.slice(0, 300),
+    indicators: parsed.indicators.slice(0, 300).filter((indicator) => indicator !== null && typeof indicator === 'object').map((indicator) => {
+      const { evidence, ...rest } = indicator
+      const normalized = normalizeEvidence(evidence ?? indicator.text ?? indicator.snippet)
+      return normalized === undefined ? rest : { ...rest, evidence: normalized }
+    }),
     summary: typeof parsed.summary === 'string' ? parsed.summary.slice(0, 3000) : undefined,
   }
 }

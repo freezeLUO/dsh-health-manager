@@ -15,11 +15,15 @@ import { existsSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { buildIndicator, deriveIndicators, systemsOf } from './indicators.js'
+import { assessReportQuality, normalizeEvidence } from './health-insights.js'
 
 const HEALTH_FILE = 'health.json'
 const ID_PATTERN = /^p_[0-9a-f]{8,16}$/
 const RECORD_ID_PATTERN = /^r_[0-9a-z]{6,32}$/
 const ADVICE_ID_PATTERN = /^a_[0-9a-z]{6,32}$/
+const FOLLOWUP_ID_PATTERN = /^f_[0-9a-z]{6,32}$/
+const FOLLOWUP_STATUSES = new Set(['open', 'done', 'cancelled'])
+const FOLLOWUP_PRIORITIES = new Set(['high', 'medium', 'low'])
 const MAX_ADVICES = 40
 
 /** Local calendar date as YYYY-MM-DD. */
@@ -159,6 +163,7 @@ export class HealthStore {
     if (health === undefined || health.person === undefined || health.person.id !== personId) return undefined
     if (!Array.isArray(health.records)) health.records = []
     if (!Array.isArray(health.advices)) health.advices = []
+    if (!Array.isArray(health.followups)) health.followups = []
     return health
   }
 
@@ -215,7 +220,7 @@ export class HealthStore {
         updatedAt: localTimestamp(now),
       }
       await mkdir(join(this.dataDir, id, 'reports'), { recursive: true })
-      await writeJson(this.healthPath(id), { version: 1, person, records: [], advices: [], updatedAt: localTimestamp(now) })
+      await writeJson(this.healthPath(id), { version: 1, person, records: [], advices: [], followups: [], updatedAt: localTimestamp(now) })
       return person
     })
   }
@@ -259,6 +264,141 @@ export class HealthStore {
   async listRecords(personId) {
     const health = await this.readHealth(personId)
     return health?.records ?? []
+  }
+
+  /** Followups sorted by due date, then creation time. */
+  async listFollowups(personId) {
+    const health = await this.readHealth(personId)
+    const list = health?.followups ?? []
+    return list.slice().sort((left, right) => String(left.dueDate ?? '').localeCompare(String(right.dueDate ?? '')) || String(left.createdAt ?? '').localeCompare(String(right.createdAt ?? '')))
+  }
+
+  /** Create one manual followup (复查待办). */
+  async addFollowup(personId, input = {}) {
+    return await this.mutex.run(async () => {
+      const health = await this.readHealth(personId)
+      if (health === undefined) throw httpError('成员不存在', 404)
+      const title = String(input?.title ?? '').trim().slice(0, 120)
+      if (title.length === 0) throw httpError('请填写待办标题', 400)
+      const dueDate = isDateText(input?.dueDate) ? input.dueDate : ''
+      if (dueDate.length === 0) throw httpError('请填写有效的到期日期', 400)
+      const now = localTimestamp()
+      const followup = {
+        id: shortId('f'),
+        title,
+        dueDate,
+        priority: FOLLOWUP_PRIORITIES.has(input?.priority) ? input.priority : 'medium',
+        status: 'open',
+        ...(typeof input?.notes === 'string' && input.notes.trim().length > 0 ? { notes: input.notes.trim().slice(0, 1000) } : {}),
+        ...(typeof input?.sourceRecordId === 'string' && health.records.some((record) => record.id === input.sourceRecordId) ? { sourceRecordId: input.sourceRecordId } : {}),
+        ...(typeof input?.indicatorKey === 'string' && input.indicatorKey.trim().length > 0 ? { indicatorKey: input.indicatorKey.trim().slice(0, 80) } : {}),
+        ...(typeof input?.indicatorName === 'string' && input.indicatorName.trim().length > 0 ? { indicatorName: input.indicatorName.trim().slice(0, 80) } : {}),
+        createdAt: now,
+        updatedAt: now,
+      }
+      health.followups.push(followup)
+      await this.writeHealth(personId, health)
+      return followup
+    })
+  }
+
+  /** Patch one followup's status, title, due date, priority, notes or indicator label. */
+  async updateFollowup(personId, followupId, patch = {}) {
+    return await this.mutex.run(async () => {
+      if (!FOLLOWUP_ID_PATTERN.test(String(followupId))) throw httpError('无效的待办 ID', 400)
+      const health = await this.readHealth(personId)
+      if (health === undefined) throw httpError('成员不存在', 404)
+      const followup = health.followups.find((item) => item.id === followupId)
+      if (followup === undefined) throw httpError('待办不存在', 404)
+      if (typeof patch?.title === 'string') {
+        const title = patch.title.trim().slice(0, 120)
+        if (title.length === 0) throw httpError('待办标题不能为空', 400)
+        followup.title = title
+      }
+      if (patch?.dueDate !== undefined) {
+        if (!isDateText(patch.dueDate)) throw httpError('到期日期无效', 400)
+        followup.dueDate = patch.dueDate
+      }
+      if (patch?.priority !== undefined) {
+        if (!FOLLOWUP_PRIORITIES.has(patch.priority)) throw httpError('优先级无效', 400)
+        followup.priority = patch.priority
+      }
+      if (patch?.status !== undefined) {
+        if (!FOLLOWUP_STATUSES.has(patch.status)) throw httpError('待办状态无效', 400)
+        followup.status = patch.status
+        if (patch.status === 'done') followup.completedAt = localTimestamp()
+        else delete followup.completedAt
+      }
+      if (typeof patch?.notes === 'string') {
+        const notes = patch.notes.trim().slice(0, 1000)
+        if (notes.length > 0) followup.notes = notes
+        else delete followup.notes
+      }
+      if (typeof patch?.indicatorName === 'string') {
+        const name = patch.indicatorName.trim().slice(0, 80)
+        if (name.length > 0) followup.indicatorName = name
+      }
+      followup.updatedAt = localTimestamp()
+      await this.writeHealth(personId, health)
+      return followup
+    })
+  }
+
+  /** Delete one followup. */
+  async deleteFollowup(personId, followupId) {
+    return await this.mutex.run(async () => {
+      if (!FOLLOWUP_ID_PATTERN.test(String(followupId))) throw httpError('无效的待办 ID', 400)
+      const health = await this.readHealth(personId)
+      if (health === undefined) throw httpError('成员不存在', 404)
+      const index = health.followups.findIndex((item) => item.id === followupId)
+      if (index < 0) throw httpError('待办不存在', 404)
+      health.followups.splice(index, 1)
+      await this.writeHealth(personId, health)
+      return true
+    })
+  }
+
+  /**
+   * Add suggested followups while deduplicating:
+   * - the same record+indicator is never suggested twice;
+   * - an already open followup for the same indicator suppresses a new one.
+   */
+  async addSuggestedFollowups(personId, items = []) {
+    return await this.mutex.run(async () => {
+      const health = await this.readHealth(personId)
+      if (health === undefined) throw httpError('成员不存在', 404)
+      const added = []
+      for (const item of Array.isArray(items) ? items : []) {
+        if (item === null || typeof item !== 'object') continue
+        const sourceRecordId = typeof item.sourceRecordId === 'string' ? item.sourceRecordId : ''
+        const indicatorKey = typeof item.indicatorKey === 'string' ? item.indicatorKey : ''
+        const duplicate = health.followups.some((existing) =>
+          (sourceRecordId && existing.sourceRecordId === sourceRecordId && existing.indicatorKey === indicatorKey)
+          || (existing.status === 'open' && indicatorKey && existing.indicatorKey === indicatorKey))
+        if (duplicate) continue
+        const title = String(item.title ?? '').trim().slice(0, 120)
+        if (title.length === 0 || !isDateText(item.dueDate)) continue
+        const now = localTimestamp()
+        const followup = {
+          id: shortId('f'),
+          title,
+          dueDate: item.dueDate,
+          priority: FOLLOWUP_PRIORITIES.has(item.priority) ? item.priority : 'medium',
+          status: 'open',
+          ...(sourceRecordId ? { sourceRecordId } : {}),
+          ...(typeof item.sourceDate === 'string' && isDateText(item.sourceDate) ? { sourceDate: item.sourceDate } : {}),
+          ...(indicatorKey ? { indicatorKey } : {}),
+          ...(typeof item.indicatorName === 'string' && item.indicatorName.trim().length > 0 ? { indicatorName: item.indicatorName.trim().slice(0, 80) } : {}),
+          ...(typeof item.notes === 'string' && item.notes.trim().length > 0 ? { notes: item.notes.trim().slice(0, 1000) } : {}),
+          createdAt: now,
+          updatedAt: now,
+        }
+        health.followups.push(followup)
+        added.push(followup)
+      }
+      if (added.length > 0) await this.writeHealth(personId, health)
+      return added
+    })
   }
 
   /**
@@ -309,6 +449,10 @@ export class HealthStore {
         indicators.push(buildIndicator('height_cm', person.heightCm, 'cm', undefined, undefined, sex))
       }
       deriveIndicators(indicators, person)
+      const quality = assessReportQuality(indicators, {
+        rawText: typeof input?.rawText === 'string' ? input.rawText : '',
+        kind,
+      })
       const now = new Date()
       const record = {
         id: shortId('r'),
@@ -323,6 +467,7 @@ export class HealthStore {
         indicators,
         abnormalCount: indicators.filter((indicator) => indicator.status === 'high' || indicator.status === 'low' || indicator.status === 'abnormal').length,
         systems: systemsOf(indicators),
+        quality,
       }
       health.records.push(record)
       health.records.sort((left, right) => {
@@ -344,6 +489,7 @@ export class HealthStore {
       if (index < 0) throw httpError('记录不存在', 404)
       const [removed] = health.records.splice(index, 1)
       health.advices = health.advices.filter((advice) => advice.recordId !== recordId)
+      health.followups = health.followups.filter((followup) => followup.sourceRecordId !== recordId)
       const removeReport = async (relative) => {
         if (typeof relative !== 'string' || relative.length === 0) return
         let target
@@ -443,7 +589,7 @@ export class HealthStore {
     const result = []
     for (const person of people) {
       const health = await this.readHealth(person.id)
-      result.push(summarize(health.person, health.records, health.advices.at(-1)))
+      result.push(summarize(health.person, health.records, health.advices.at(-1), health.followups))
     }
     return result
   }
@@ -451,12 +597,22 @@ export class HealthStore {
 
 /** Build one canonical indicator row from a form/API row. */
 function rowFromForm(row, sex) {
+  const rawUnit = row.unit
+  const rawRefLow = row.refLow
+  const rawRefHigh = row.refHigh
   const built = buildIndicator(row.key ?? row.name, row.value, row.unit, row.refLow, row.refHigh, sex)
   // Keep a client-supplied canonical name/key for custom indicators.
   if (typeof row.key === 'string' && row.key.startsWith('custom:') && typeof row.name === 'string' && row.name.trim().length > 0) {
     built.key = row.key
     built.name = row.name.trim()
   }
+  const unitMissing = rawUnit === undefined || rawUnit === null || String(rawUnit).trim().length === 0
+  const rangeMissing = (rawRefLow === undefined || rawRefLow === null || String(rawRefLow).trim() === '')
+    && (rawRefHigh === undefined || rawRefHigh === null || String(rawRefHigh).trim() === '')
+  if (unitMissing && built.unit) built.unitInferred = true
+  if (rangeMissing && (built.refLow !== undefined || built.refHigh !== undefined)) built.rangeInferred = true
+  const evidence = normalizeEvidence(row.evidence)
+  if (evidence !== undefined) built.evidence = evidence
   return built
 }
 

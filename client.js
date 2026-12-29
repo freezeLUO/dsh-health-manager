@@ -1092,6 +1092,7 @@ window.__ModuleLoader__.load({
 
     function DraftDialog(props) {
       const draft = props.draft
+      const quality = draft.quality && typeof draft.quality === 'object' ? draft.quality : null
       const [date, setDate] = useState(draft.date || props.today || '')
       const [notes, setNotes] = useState(draft.institution ? `体检机构：${draft.institution}` : '')
       const [summary, setSummary] = useState(draft.summary || '')
@@ -1109,10 +1110,11 @@ window.__ModuleLoader__.load({
             key: row.key,
             name: String(row.name).trim(),
             value: Number.isFinite(parsed) && String(row.value).trim() !== '' ? parsed : row.value,
-            unit: row.unit || '',
-            ...(row.refLow === '' ? {} : { refLow: Number(row.refLow) }),
-            ...(row.refHigh === '' ? {} : { refHigh: Number(row.refHigh) }),
-          })
+              unit: row.unit || '',
+              ...(row.refLow === '' ? {} : { refLow: Number(row.refLow) }),
+              ...(row.refHigh === '' ? {} : { refHigh: Number(row.refHigh) }),
+              ...(row.evidence ? { evidence: row.evidence } : {}),
+            })
         }
         if (indicators.length === 0) {
           setError('请至少保留一项指标，或手动补充后再保存')
@@ -1131,6 +1133,14 @@ window.__ModuleLoader__.load({
       return h(Modal, { title: '确认识别结果', onClose: props.onClose, width: 860 },
         h('div', { style: S.muted, marginBottom: 8 }, '模型已识别出以下内容。请核对、修改或删除不准确的指标，确认无误后保存；保存时会写入健康 JSON 并自动生成、推送本次的健康风险与建议。'),
         (draft.warnings || []).length > 0 ? h('div', { style: S.warnBox }, draft.warnings.map((warning, index) => h('div', { key: String(index) }, `· ${warning}`))) : null,
+        quality ? h('div', { style: Object.assign({}, S.card, { padding: '10px 12px', marginBottom: 10 }) },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+            h('strong', { style: { fontSize: 12 } }, '识别质量'),
+            h(Chip, { tone: quality.level === 'good' ? 'ok' : quality.level === 'poor' ? 'err' : 'warn' }, quality.level === 'good' ? '良好' : quality.level === 'poor' ? '需重点核对' : '有提醒'),
+            h('span', { style: S.muted }, `评分 ${quality.score}/100 · ${quality.total} 项 · 有原文证据 ${quality.withEvidence}/${quality.total}（${Math.round((quality.evidenceCoverage || 0) * 100)}%）`)),
+          (quality.issues || []).length > 0 ? h('div', { style: { marginTop: 6, maxHeight: 120, overflow: 'auto', fontSize: 11.5, lineHeight: 1.7 } },
+            quality.issues.map((issue, index) => h('div', { key: String(index), style: { color: issue.severity === 'error' ? C.err : C.sub } },
+              `· [${issue.severity === 'error' ? '错误' : issue.severity === 'warning' ? '核对' : '提示'}] ${issue.message}`))) : null) : null,
         h('div', { style: S.grid3 },
           h(Field, { label: '体检日期' }, h(TextInput, { type: 'date', value: date, onChange: setDate })),
           h(Field, { label: '来源' }, h('div', { style: Object.assign({}, S.input, { color: C.sub }) }, draft.source && draft.source.fileName ? draft.source.fileName : '粘贴文字')),
@@ -1143,14 +1153,18 @@ window.__ModuleLoader__.load({
           h('table', { style: S.table },
             h('thead', null, h('tr', null,
               h('th', { style: S.th }, '指标'), h('th', { style: S.th }, '结果'), h('th', { style: S.th }, '单位'),
-              h('th', { style: S.th }, '参考下限'), h('th', { style: S.th }, '参考上限'), h('th', { style: S.th }, '状态'), h('th', { style: S.th }, ''))),
+              h('th', { style: S.th }, '参考下限'), h('th', { style: S.th }, '参考上限'), h('th', { style: S.th }, '状态'), h('th', { style: S.th }, '原文证据'), h('th', { style: S.th }, ''))),
             h('tbody', null, rows.map((row, index) => h('tr', { key: String(index) },
-              h('td', { style: S.td }, h(TextInput, { value: row.name, onChange: (value) => updateRow(index, 'name', value) })),
+              h('td', { style: S.td }, h(TextInput, { value: row.name, onChange: (value) => updateRow(index, 'name', value) }),
+                row.unitInferred ? h('div', { style: { color: C.warn, fontSize: 10.5, marginTop: 2 } }, '单位未给出，按内置默认') : null,
+                row.rangeInferred ? h('div', { style: { color: C.warn, fontSize: 10.5, marginTop: 2 } }, '参考范围未给出，按内置默认') : null),
               h('td', { style: S.td }, h(TextInput, { value: row.value, onChange: (value) => updateRow(index, 'value', value) })),
               h('td', { style: S.td }, h(TextInput, { value: row.unit, onChange: (value) => updateRow(index, 'unit', value) })),
               h('td', { style: S.td }, h(TextInput, { value: row.refLow, onChange: (value) => updateRow(index, 'refLow', value) })),
               h('td', { style: S.td }, h(TextInput, { value: row.refHigh, onChange: (value) => updateRow(index, 'refHigh', value) })),
               h('td', { style: S.td }, h(Chip, { tone: statusTone(row.status) }, statusText(row.status))),
+              h('td', { style: Object.assign({}, S.td, { maxWidth: 220, fontSize: 11, color: C.sub, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }) },
+                row.evidence ? (typeof row.evidence === 'string' ? row.evidence : (row.evidence.quote || '')) : '—'),
               h('td', { style: S.td }, h(Button, { small: true, kind: 'danger', onClick: () => setRows((current) => current.filter((_entry, position) => position !== index)) }, '删除'))))))),
         error ? h('div', { style: { color: C.err, fontSize: 12, marginTop: 8, whiteSpace: 'pre-wrap' } }, error) : null,
         h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 } },
@@ -1225,6 +1239,45 @@ window.__ModuleLoader__.load({
           h(Button, { small: true, onClick: () => props.onOpenTab('history') }, '全部历史')),
         records.length === 0 ? h('div', { style: S.muted }, '暂无记录') : recentRows)
 
+      const followups = Array.isArray(detail.followups) ? detail.followups : []
+      const followupSummary = detail.followupSummary || {}
+      const openFollowups = followups.filter((item) => item.status === 'open').slice().sort((left, right) => String(left.dueDate || '').localeCompare(String(right.dueDate || '')))
+      const followupCard = h('div', { style: S.card },
+        h('div', { style: S.cardHead },
+          h('div', { style: S.cardTitle }, '复查提醒'),
+          h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+            props.onExportSummary ? h(Button, { small: true, onClick: props.onExportSummary }, '导出就医摘要') : null,
+            h(Button, { small: true, onClick: () => props.onOpenTab('followups') }, '全部复查'))),
+        h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 } },
+          h(Chip, { tone: 'idle' }, `待办 ${followupSummary.open ?? 0}`),
+          (followupSummary.overdue ?? 0) > 0 ? h(Chip, { tone: 'err' }, `逾期 ${followupSummary.overdue}`) : null,
+          (followupSummary.dueSoon ?? 0) > 0 ? h(Chip, { tone: 'warn' }, `7 天内 ${followupSummary.dueSoon}`) : null,
+          followupSummary.nextDueDate ? h('span', { style: S.muted }, `下一项：${followupSummary.nextDueDate}`) : null),
+        openFollowups.length === 0 ? h('div', { style: S.muted }, '暂无复查待办。保存体检记录后，异常指标会自动生成复查提醒。')
+          : openFollowups.slice(0, 4).map((item) => h('div', { key: item.id, style: S.listItem },
+            h('span', { style: S.dot(item.priority === 'high' ? C.warn : C.brand) }),
+            h('div', null,
+              h('div', null, h('strong', null, item.title), ' ', h(Chip, { tone: item.dueDate && item.dueDate < (props.today || '') ? 'err' : 'idle' }, item.dueDate || '未定日期'), item.sourceDate ? h('span', { style: S.muted }, ` · 来自 ${item.sourceDate} 体检`) : null),
+              item.notes ? h('div', { style: Object.assign({}, S.muted, { fontSize: 11.5 }) }, String(item.notes).slice(0, 90)) : null))))
+
+      const comparison = detail.comparison && Array.isArray(detail.comparison.items) ? detail.comparison : { items: [] }
+      const comparisonHighlights = comparison.items.filter((item) => item.changed || item.abnormal || item.statusChanged).slice(0, 5)
+      const comparisonCard = comparison.items.length === 0 ? null : h('div', { style: S.card },
+        h('div', { style: S.cardHead },
+          h('div', { style: S.cardTitle }, '指标对比'),
+          h(Button, { small: true, onClick: () => props.onOpenTab('comparison') }, '查看全部对比')),
+        h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: comparisonHighlights.length > 0 ? 8 : 0 } },
+          h(Chip, { tone: 'idle' }, `追踪 ${comparison.trackedCount ?? comparison.items.length} 项`),
+          h(Chip, { tone: 'brand' }, `可对比 ${comparison.comparedCount ?? 0} 项`),
+          (comparison.changedCount ?? 0) > 0 ? h(Chip, { tone: 'warn' }, `较上次变化 ${comparison.changedCount} 项`) : null,
+          (comparison.abnormalCount ?? 0) > 0 ? h(Chip, { tone: 'err' }, `当前异常 ${comparison.abnormalCount} 项`) : null),
+        comparisonHighlights.length === 0 ? null : comparisonHighlights.map((item) => h('div', { key: item.key, style: S.listItem },
+          h('div', null,
+            h('div', null, h('strong', null, item.name), ' ', h(Chip, { tone: item.abnormal ? 'err' : 'warn' }, item.trend === 'up' ? '上升' : item.trend === 'down' ? '下降' : item.trend === 'changed' ? '结果变化' : '异常')),
+            h('div', { style: Object.assign({}, S.muted, { fontSize: 11.5 }) },
+              item.previous ? `上次 ${item.previous.date} ${item.previous.value}${item.previous.unit ? ` ${item.previous.unit}` : ''} → ` : '',
+              `${item.latest ? item.latest.date : ''} ${item.latest ? item.latest.value : ''}${item.latest && item.latest.unit ? ` ${item.latest.unit}` : ''}`)))))
+
       const deepState = props.deepState && typeof props.deepState === 'object' ? props.deepState : null
       const deepLatest = deepState && deepState.latest && deepState.latest.status === 'done' ? deepState.latest : null
       const deepCard = deepLatest ? h('div', { style: S.card },
@@ -1247,6 +1300,8 @@ window.__ModuleLoader__.load({
           statCard('最近日常', latestDaily ? latestDaily.date : '—'),
           statCard('最近建议', advice && advice.recordDate ? advice.recordDate : '—')),
         adviceCard,
+        followupCard,
+        comparisonCard,
         deepCard,
         abnormalCard,
         trendCard,
@@ -1310,6 +1365,185 @@ window.__ModuleLoader__.load({
         adviceModal ? h(Modal, { title: '健康建议', onClose: () => setAdviceModal(null), width: 860 },
           h('div', { style: S.muted, marginBottom: 8 }, adviceModal.recordDate ? `基于 ${adviceModal.recordDate} 的记录` : ''),
           h(AdviceCard, { advice: adviceModal })) : null)
+    }
+
+    function downloadTextFile(filename, content, mime) {
+      if (typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined') return
+      const blob = new Blob([content], { type: mime || 'text/plain;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = filename
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+      setTimeout(() => { try { URL.revokeObjectURL(url) } catch {} }, 1000)
+    }
+
+    function addDaysText(dateText, days) {
+      const date = new Date(`${dateText}T00:00:00Z`)
+      if (Number.isNaN(date.getTime())) return dateText
+      date.setUTCDate(date.getUTCDate() + days)
+      return date.toISOString().slice(0, 10)
+    }
+
+    function FollowupsTab(props) {
+      const detail = props.detail
+      const personId = detail.person.id
+      const today = props.today || ''
+      const summary = detail.followupSummary || {}
+      const [busyId, setBusyId] = useState('')
+      const [editing, setEditing] = useState(null)
+      const [error, setError] = useState('')
+      const followups = Array.isArray(detail.followups) ? detail.followups : []
+      const sorted = followups.slice().sort((left, right) => {
+        const leftOpen = left.status === 'open' ? 0 : 1
+        const rightOpen = right.status === 'open' ? 0 : 1
+        return leftOpen - rightOpen || String(left.dueDate || '').localeCompare(String(right.dueDate || ''))
+      })
+      const openForm = (item) => {
+        setError('')
+        setEditing(item
+          ? { id: item.id, title: item.title || '', dueDate: item.dueDate || today, priority: item.priority || 'medium', notes: item.notes || '' }
+          : { id: '', title: '', dueDate: today, priority: 'medium', notes: '' })
+      }
+      const save = async () => {
+        if (editing.title.trim().length === 0 || !editing.dueDate) {
+          setError('请填写复查项目名称和计划日期')
+          return
+        }
+        setBusyId('save')
+        setError('')
+        try {
+          if (editing.id) {
+            await api('followup.update', { personId, followupId: editing.id, title: editing.title, dueDate: editing.dueDate, priority: editing.priority, notes: editing.notes })
+          } else {
+            await api('followup.create', { personId, title: editing.title, dueDate: editing.dueDate, priority: editing.priority, notes: editing.notes })
+          }
+          await props.onRefresh()
+          setEditing(null)
+          props.onNotice?.('ok', editing.id ? '复查项已更新' : '复查项已添加')
+        } catch (failure) {
+          setError(failure.message || String(failure))
+        } finally {
+          setBusyId('')
+        }
+      }
+      const setStatus = async (item, status) => {
+        setBusyId(item.id)
+        setError('')
+        try {
+          await api('followup.update', { personId, followupId: item.id, status })
+          await props.onRefresh()
+          props.onNotice?.('ok', status === 'done' ? '已标记为完成' : status === 'open' ? '已重新打开' : '已取消')
+        } catch (failure) {
+          setError(failure.message || String(failure))
+        } finally {
+          setBusyId('')
+        }
+      }
+      const remove = async (item) => {
+        if (typeof window !== 'undefined' && typeof window.confirm === 'function' && !window.confirm(`确定删除复查项「${item.title}」吗？`)) return
+        setBusyId(item.id)
+        setError('')
+        try {
+          await api('followup.delete', { personId, followupId: item.id })
+          await props.onRefresh()
+          props.onNotice?.('ok', '复查项已删除')
+        } catch (failure) {
+          setError(failure.message || String(failure))
+        } finally {
+          setBusyId('')
+        }
+      }
+      const priorityText = (value) => value === 'high' ? '高' : value === 'low' ? '低' : '中'
+      return h('div', null,
+        h('div', { style: S.card },
+          h('div', { style: S.cardHead },
+            h('div', { style: S.cardTitle }, '复查待办'),
+            h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+              h(Button, { small: true, onClick: () => openForm(null) }, '添加复查项'),
+              props.onExport ? h(Button, { small: true, onClick: props.onExport }, '导出就医摘要') : null)),
+          h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 } },
+            h(Chip, { tone: 'idle' }, `待办 ${summary.open ?? 0}`),
+            (summary.overdue ?? 0) > 0 ? h(Chip, { tone: 'err' }, `逾期 ${summary.overdue}`) : null,
+            (summary.dueToday ?? 0) > 0 ? h(Chip, { tone: 'warn' }, `今天到期 ${summary.dueToday}`) : null,
+            (summary.dueSoon ?? 0) > 0 ? h(Chip, { tone: 'warn' }, `7 天内 ${summary.dueSoon}`) : null,
+            summary.nextDueDate ? h('span', { style: S.muted }, `最近计划：${summary.nextDueDate}`) : null),
+          h('div', { style: S.muted }, '体检保存后，系统会按异常指标自动生成复查提醒（高值 30 天后、低值或文字异常 60 天后），仅供参考，具体时间请遵医嘱。'),
+          error ? h('div', { style: { color: C.err, fontSize: 12, marginTop: 8 } }, error) : null),
+        editing ? h('div', { style: S.card },
+          h('div', { style: S.cardTitle, marginBottom: 6 }, editing.id ? '编辑复查项' : '添加复查项'),
+          h('div', { style: S.grid2 },
+            h(Field, { label: '复查项目' }, h(TextInput, { value: editing.title, onChange: (value) => setEditing(Object.assign({}, editing, { title: value })), placeholder: '例如：复查空腹血糖' })),
+            h(Field, { label: '计划日期' }, h(TextInput, { type: 'date', value: editing.dueDate, onChange: (value) => setEditing(Object.assign({}, editing, { dueDate: value })) })),
+            h(Field, { label: '优先级' }, h('select', { style: S.input, value: editing.priority, onChange: (event) => setEditing(Object.assign({}, editing, { priority: event.target.value })) },
+              h('option', { value: 'high' }, '高'), h('option', { value: 'medium' }, '中'), h('option', { value: 'low' }, '低'))),
+          h(Field, { label: '备注' }, h(TextInput, { value: editing.notes, onChange: (value) => setEditing(Object.assign({}, editing, { notes: value })), placeholder: '可留空' }))),
+          h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 10 } },
+            h(Button, { onClick: () => setEditing(null), disabled: busyId === 'save' }, '取消'),
+            h(Button, { kind: 'primary', onClick: save, disabled: busyId === 'save' }, busyId === 'save' ? '保存中…' : '保存'))) : null,
+        h('div', { style: S.card },
+          h('div', { style: S.cardTitle, marginBottom: 8 }, `全部复查项（${followups.length}）`),
+          followups.length === 0 ? h('div', { style: S.muted }, '暂无复查待办。保存一次含异常指标的体检记录后，会自动出现在这里。') :
+            sorted.map((item) => {
+              const overdue = item.status === 'open' && today && item.dueDate && item.dueDate < today
+              const dueToday = item.status === 'open' && today && item.dueDate === today
+              const dueSoon = item.status === 'open' && today && item.dueDate > today && item.dueDate <= addDaysText(today, 7)
+              return h('div', { key: item.id, style: Object.assign({}, S.listItem, { flexDirection: 'column', gap: 4, opacity: item.status === 'done' || item.status === 'cancelled' ? 0.65 : 1 }) },
+                h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+                  h('strong', null, item.title),
+                  h(Chip, { tone: item.status === 'done' ? 'ok' : item.status === 'cancelled' ? 'idle' : overdue ? 'err' : 'brand' }, item.status === 'done' ? '已完成' : item.status === 'cancelled' ? '已取消' : overdue ? '已逾期' : dueToday ? '今天到期' : dueSoon ? '即将到期' : '待复查'),
+                  h(Chip, { tone: item.priority === 'high' ? 'warn' : 'idle' }, `优先级 ${priorityText(item.priority)}`),
+                  h('span', { style: S.muted }, `计划日期 ${item.dueDate || '—'}${item.sourceDate ? ` · 来自 ${item.sourceDate} 体检` : ''}`),
+                  h('span', { style: { marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap' } },
+                    item.status === 'open' ? h(Button, { small: true, disabled: busyId === item.id, onClick: () => setStatus(item, 'done') }, '标记完成') : h(Button, { small: true, disabled: busyId === item.id, onClick: () => setStatus(item, 'open') }, '重新打开'),
+                    item.status === 'open' ? h(Button, { small: true, disabled: busyId === item.id, onClick: () => setStatus(item, 'cancelled') }, '取消') : null,
+                    h(Button, { small: true, disabled: busyId === item.id, onClick: () => openForm(item) }, '编辑'),
+                    h(Button, { small: true, kind: 'danger', disabled: busyId === item.id, onClick: () => remove(item) }, '删除'))),
+                item.notes ? h('div', { style: Object.assign({}, S.muted, { whiteSpace: 'pre-wrap' }) }, item.notes) : null)
+            })))
+    }
+
+    function ComparisonTab(props) {
+      const detail = props.detail
+      const comparison = detail.comparison && Array.isArray(detail.comparison.items) ? detail.comparison : { items: [] }
+      const items = comparison.items
+      const fmtNumber = (value) => (typeof value === 'number' && Number.isFinite(value) ? (Math.abs(value) >= 100 ? String(Math.round(value * 10) / 10) : String(Math.round(value * 100) / 100)) : String(value))
+      const deltaText = (item) => {
+        if (item.delta === undefined || item.delta === null) return '—'
+        if (typeof item.delta === 'number') {
+          const sign = item.delta > 0 ? '+' : ''
+          const pct = typeof item.deltaPercent === 'number' ? `（${item.deltaPercent > 0 ? '+' : ''}${Math.round(item.deltaPercent * 10) / 10}%）` : ''
+          return `${sign}${fmtNumber(item.delta)}${item.unit || ''}${pct}`
+        }
+        return `上次 ${fmtNumber(item.previous ? item.previous.value : '')} → 本次 ${fmtNumber(item.latest ? item.latest.value : '')}`
+      }
+      const trendText = (trend) => trend === 'up' ? '较上次上升' : trend === 'down' ? '较上次下降' : trend === 'changed' ? '结果已变化' : trend === 'stable' ? '基本稳定' : '仅一次记录'
+      return h('div', null,
+        h('div', { style: S.card },
+          h('div', { style: S.cardHead },
+            h('div', { style: S.cardTitle }, '指标趋势对比'),
+            h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+              h(Chip, { tone: 'idle' }, `追踪指标 ${comparison.trackedCount ?? items.length}`),
+              h(Chip, { tone: 'brand' }, `可比较 ${comparison.comparedCount ?? 0}`),
+              (comparison.changedCount ?? 0) > 0 ? h(Chip, { tone: 'warn' }, `较上次变化 ${comparison.changedCount}`) : null,
+              (comparison.abnormalCount ?? 0) > 0 ? h(Chip, { tone: 'err' }, `当前异常 ${comparison.abnormalCount}`) : null)),
+          h('div', { style: S.muted }, '按指标名称汇总历次体检与日常记录；数值指标与上一次有明显变化（超过 1%）或文字结果变化时标出，点击“全部历史”可查看每次原始结果。')),
+        items.length === 0 ? h('div', { style: S.empty }, '暂无可对比的指标记录') : h('div', { style: S.card },
+          h('table', { style: S.table },
+            h('thead', null, h('tr', null,
+              h('th', { style: S.th }, '指标'), h('th', { style: S.th }, '最近结果'), h('th', { style: S.th }, '上次结果'),
+              h('th', { style: S.th }, '变化'), h('th', { style: S.th }, '趋势'), h('th', { style: S.th }, '状态'))),
+            h('tbody', null, items.map((item) => h('tr', { key: item.key },
+              h('td', { style: S.td },
+                h('div', { style: { fontWeight: 600 } }, item.name),
+                (item.points || []).length > 1 ? h('div', { style: Object.assign({}, S.muted, { fontSize: 10.5, marginTop: 2 }) }, item.points.map((point) => `${point.date.slice(5)} ${point.value}`).join(' → ')) : null),
+              h('td', { style: S.td }, item.latest ? `${item.latest.value}${item.latest.unit ? ` ${item.latest.unit}` : ''}` : '—', item.latest ? h('div', { style: Object.assign({}, S.muted, { fontSize: 10.5 }) }, item.latest.date) : null),
+              h('td', { style: S.td }, item.previous ? `${item.previous.value}${item.previous.unit ? ` ${item.previous.unit}` : ''}` : '—', item.previous ? h('div', { style: Object.assign({}, S.muted, { fontSize: 10.5 }) }, item.previous.date) : null),
+              h('td', { style: S.td }, item.changed || item.statusChanged ? deltaText(item) : '无明显变化'),
+              h('td', { style: S.td }, h(Chip, { tone: item.abnormal ? 'err' : item.changed ? 'warn' : 'idle' }, trendText(item.trend))),
+              h('td', { style: S.td }, item.latest ? h(Chip, { tone: statusTone(item.latest.status) }, statusText(item.latest.status)) : '—')))))))
     }
 
     function AdviceTab(props) {
@@ -5229,6 +5463,7 @@ window.__ModuleLoader__.load({
       const [deepStartError, setDeepStartError] = useState('')
       const [deepConfirm, setDeepConfirm] = useState(null)
       const [deepDismissed, setDeepDismissed] = useState('')
+      const [summaryModal, setSummaryModal] = useState(null)
       const noticeTimer = useRef(null)
       const memoryRequestRef = useRef(0)
       const deepRequestRef = useRef(0)
@@ -5249,6 +5484,19 @@ window.__ModuleLoader__.load({
         if (noticeTimer.current) clearTimeout(noticeTimer.current)
         noticeTimer.current = setTimeout(() => setNotice(null), 5000)
       }, [])
+
+      const openSummary = useCallback(async () => {
+        if (!selectedId) return
+        setBusyText('正在生成就医摘要…')
+        try {
+          const data = await api('summary.export', { personId: selectedId })
+          setSummaryModal(data)
+        } catch (error) {
+          showNotice('err', '生成摘要失败：' + ((error && error.message) || String(error)))
+        } finally {
+          setBusyText('')
+        }
+      }, [selectedId, showNotice])
 
       const loadState = useCallback(async () => {
         try {
@@ -5737,6 +5985,8 @@ window.__ModuleLoader__.load({
       const adviceTarget = adviceLatestRecord ? { kind: 'record', recordId: adviceLatestRecord.id } : { kind: 'person' }
       const tabs = [
         ['overview', '概览'],
+        ['followups', '复查提醒'],
+        ['comparison', '指标对比'],
         ['memory', '长期记忆'],
         ['hypotheses', '可能的问题'],
         ['history', '历史记录'],
@@ -5752,7 +6002,11 @@ window.__ModuleLoader__.load({
       let tabContent = null
       if (person) {
         if (tab === 'overview') {
-          tabContent = h(OverviewTab, { detail, advice, deepState, onOpenTab: setTab })
+          tabContent = h(OverviewTab, { detail, advice, deepState, today: view.today || '', onOpenTab: setTab, onExportSummary: openSummary })
+        } else if (tab === 'followups') {
+          tabContent = h(FollowupsTab, { key: person.id, detail, today: view.today || '', onRefresh: refreshAll, onNotice: showNotice, onExport: openSummary })
+        } else if (tab === 'comparison') {
+          tabContent = h(ComparisonTab, { key: person.id, detail })
         } else if (tab === 'memory') {
           tabContent = h(MemoryTab, {
             key: person.id,
@@ -5899,6 +6153,19 @@ window.__ModuleLoader__.load({
           onClose: () => { if (!deepStarting) { setDeepConfirm(null); setDeepStartError('') } },
           onConfirm: () => { void startDeep() },
         }) : null,
+        summaryModal ? h(Modal, { title: '就医摘要', onClose: () => setSummaryModal(null), width: 880 },
+          h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 } },
+            h(Button, { small: true, kind: 'primary', onClick: () => downloadTextFile(summaryModal.filename, summaryModal.markdown, 'text/markdown;charset=utf-8') }, '下载 Markdown'),
+            h(Button, { small: true, onClick: () => downloadTextFile(summaryModal.htmlFilename || String(summaryModal.filename || '就医摘要').replace(/\.md$/, '.html'), summaryModal.html, 'text/html;charset=utf-8') }, '下载 HTML'),
+            h(Button, { small: true, onClick: () => {
+              if (typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof window === 'undefined') return
+              const blob = new Blob([summaryModal.html || ''], { type: 'text/html;charset=utf-8' })
+              const url = URL.createObjectURL(blob)
+              window.open(url, '_blank', 'noopener,noreferrer')
+              setTimeout(() => { try { URL.revokeObjectURL(url) } catch {} }, 60000)
+            } }, '新窗口打开（可打印为 PDF）')),
+          h('div', { style: S.muted, marginBottom: 8 }, '以下为摘要预览。导出文件仅基于本成员已有的健康记录、复查待办与记忆生成，请核对后再带给医生。'),
+          h('pre', { style: { margin: 0, padding: 12, borderRadius: 8, border: `1px solid ${C.border}`, background: C.layer2, color: C.text, fontSize: 12, lineHeight: 1.6, whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: '55vh', overflow: 'auto', fontFamily: 'inherit' } }, summaryModal.markdown || '')) : null,
         notice ? h('div', { style: S.notice(notice.kind) }, notice.text) : null,
         busyText ? h('div', { style: S.busy }, h('span', { style: { width: 8, height: 8, borderRadius: 8, background: C.brand, display: 'inline-block' } }), busyText) : null)
     }
