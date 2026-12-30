@@ -106,6 +106,7 @@ export function buildVisitSummary({
   inference = {},
   followups = [],
   advice,
+  mealSummary = '',
   days = 180,
   today,
 } = {}) {
@@ -193,6 +194,14 @@ export function buildVisitSummary({
 
   const meds = section('当前用药');
   medicationLines(memoryEvents, meds);
+
+  const mealBlock = section('近期饮食概况');
+  const mealText = flat(mealSummary, 1200);
+  if (mealText) {
+    mealBlock.items.push(mealText);
+  } else {
+    mealBlock.items.push('暂无已记录的饮食信息。');
+  }
 
   const riskBlock = section('已知风险与提醒');
   const alerts = Array.isArray(inference?.alerts) ? inference.alerts : [];

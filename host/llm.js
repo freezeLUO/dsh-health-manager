@@ -35,6 +35,23 @@ const EXTRACT_SYSTEM = `你是体检报告结构化助手。从用户提供的�
 - 尽量提取全部表格项目：血常规、尿常规、肝功能、肾功能、血脂、血糖、甲状腺、炎症、免疫、维生素、体测等，不要漏项；
 - 只输出 JSON。`
 
+const MEAL_ANALYZE_SYSTEM = `你是餐食照片识别助手。请仅依据照片识别这一餐的食物与份量，并估算营养，不要编造看不清的内容。只输出一个 JSON 对象，不要 markdown 代码块，不要解释：
+{"mealType":"breakfast|lunch|dinner|snack|other","note":"简短餐食描述","items":[{"name":"食物名称","portion":"估算份量，例如 1碗/约150g","ingredients":["主要食材"],"kcalMin":数字,"kcalMax":数字,"protein":数字,"carbs":数字,"fat":数字,"fiber":数字,"sodium":数字,"sugar":数字}],"confidence":"high|medium|low","uncertainties":["看不清或可能漏识别的点"],"questions":["需要用户确认的问题"]}
+要求：
+- kcalMin/kcalMax 是合理估算区间（kcal）；protein/carbs/fat/fiber/sugar 单位为 g，sodium 单位为 mg，均为该份食物的估算值，不确定时可给保守估计；
+- 只列出照片中能看到或合理推断的食材，油炸、酱汁、含糖饮料等要单独考虑；
+- confidence 表示整体识别与估算可信度；份量、做法或隐藏配料看不清时写入 uncertainties，并在 questions 中提出最多 3 个需要确认的问题；
+- 使用简体中文；只输出 JSON。`
+
+const MEAL_ADVICE_SYSTEM = `你是健康管理中的营养建议助手。请基于这一餐的识别/手工结果、成员的饮食档案与已记录健康背景，给出温和、具体、可执行的生活方式建议。
+只输出一个 JSON 对象，不要 markdown 代码块，不要解释：
+{"summary":"对本次餐食的一句话总体评价","positives":["做得好的方面"],"cautions":["需要注意的方面"],"suggestions":["下一餐或日常可执行的调整"],"basis":["建议依据，例如高钠/份量估算/过敏档案"]}
+要求：
+- 这是单餐或一周汇总的生活方式建议，不做疾病诊断，不制定用药方案，不替代医生或注册营养师；
+- 引用具体食物名称和估算数值时说明是估算；数据不足或照片识别不确定时明确说明，不要假装精确；
+- 如饮食档案列有过敏原且餐食疑似含有，必须优先在 cautions 中明确提醒；
+- cautions/suggestions/positives 各 0–5 条，使用简体中文；只输出 JSON。`
+
 /** Strip a markdown fence and parse the first JSON object in text. */
 export function parseModelJson(text) {
   if (typeof text !== 'string') return undefined
@@ -240,7 +257,7 @@ function trendText(records, key, label, unit, limit = 6) {
 }
 
 /** Build the de-identified user payload for advice generation. */
-export function buildAdvicePayload(person, record, records) {
+export function buildAdvicePayload(person, record, records, mealContext) {
   const age = ageFrom(person?.birthDate)
   const sexText = person?.sex === 'female' ? '女' : person?.sex === 'male' ? '男' : '未提供'
   const earlier = (Array.isArray(records) ? records : []).filter((entry) => entry.id !== record.id && String(entry.date) <= String(record.date))
@@ -289,6 +306,10 @@ export function buildAdvicePayload(person, record, records) {
     const names = SYSTEMS.filter((system) => systemNames.has(system.key)).map((system) => system.name)
     lines.push('')
     lines.push(`【本次数据涉及的框架系统】${names.join('、')}`)
+  }
+  if (typeof mealContext === 'string' && mealContext.trim().length > 0) {
+    lines.push('')
+    lines.push(mealContext.trim().slice(0, 3000))
   }
   return lines.join('\n')
 }
@@ -516,11 +537,90 @@ export class HealthAdvisor {
   }
 
   /**
+   * Recognize one meal photo into a draft JSON object (no persistence).
+   * @returns {Promise<object>}
+   */
+  async analyzeMealImage({ data, mediaType, name, profile, date, mealType, note, signal }) {
+    const route = await this.resolveModel()
+    if (!route.imageSupported) {
+      throw new Error('当前默认模型不支持图片识别，请切换支持图片的模型，或在页面手动补录饮食')
+    }
+    const attachments = typeof this.getAttachments === 'function' ? this.getAttachments() : undefined
+    if (attachments === undefined || typeof attachments.saveImage !== 'function') {
+      throw new Error('图片存储服务不可用，无法提交餐食照片')
+    }
+    const imageRefs = [await attachments.saveImage({ data, mediaType, name })]
+    const lines = [
+      `请识别这张餐食照片。日期：${date}`,
+      mealType ? `用户选择的餐次：${mealType}` : '用户未选择餐次，请根据照片内容与常见用餐习惯推测',
+    ]
+    if (note) lines.push(`用户备注：${note}`)
+    if (profile !== undefined) lines.push(`成员饮食档案（用于提醒过敏与限制，不是诊断）：${JSON.stringify(profile).slice(0, 1200)}`)
+    const prompt = lines.join('\n')
+    let lastError
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const raw = await this.complete({
+        system: MEAL_ANALYZE_SYSTEM,
+        user: attempt === 0 ? prompt : `${prompt}\n\n注意：上一次输出不是可用 JSON，请严格只输出要求的 JSON 对象。`,
+        images: imageRefs,
+        maxTokens: 2200,
+        signal,
+      })
+      const parsed = parseModelJson(raw)
+      if (parsed !== null && typeof parsed === 'object' && Array.isArray(parsed.items)) {
+        return { ...parsed, model: `${route.provider}/${route.model}` }
+      }
+      lastError = new Error(parsed === undefined ? '模型返回的内容不是有效 JSON' : '模型未能从照片整理出食物列表')
+    }
+    throw lastError ?? new Error('餐食照片识别失败')
+  }
+
+  /**
+   * Generate lifestyle advice for one meal or one weekly summary.
+   * @returns {Promise<{summary:string,positives:string[],cautions:string[],suggestions:string[],basis:string[],model:string}>}
+   */
+  async generateMealAdvice({ meal, profile, healthContext, weekly, signal }) {
+    const route = await this.resolveModel()
+    const lines = ['请根据以下信息给出建议。']
+    lines.push('')
+    lines.push('【本次餐食（或周汇总）】')
+    lines.push(JSON.stringify({ meal, weekly: weekly ? { weekStart: weekly.weekStart, weekEnd: weekly.weekEnd, mealCount: weekly.mealCount, recordedDays: weekly.recordedDays, avgKcalPerDay: weekly.avgKcalPerDay, highSodiumCount: weekly.highSodiumCount, highSugarCount: weekly.highSugarCount, topItems: weekly.topItems } : undefined }).slice(0, 4000))
+    if (profile !== undefined) {
+      lines.push('')
+      lines.push('【饮食档案】')
+      lines.push(JSON.stringify(profile).slice(0, 1200))
+    }
+    if (typeof healthContext === 'string' && healthContext.trim().length > 0) {
+      lines.push('')
+      lines.push('【已记录健康背景（仅作生活方式参考）】')
+      lines.push(healthContext.slice(0, 3000))
+    }
+    const prompt = lines.join('\n')
+    let lastError
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const raw = await this.complete({
+        system: MEAL_ADVICE_SYSTEM,
+        user: attempt === 0 ? prompt : `${prompt}\n\n注意：上一次输出不是要求的 JSON 对象，请严格只输出 JSON。`,
+        maxTokens: 1400,
+        signal,
+      })
+      const parsed = parseModelJson(raw)
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const hasContent = typeof parsed.summary === 'string' && parsed.summary.trim().length > 0
+          || ['positives', 'cautions', 'suggestions'].some((key) => Array.isArray(parsed[key]) && parsed[key].length > 0)
+        if (hasContent) return { ...parsed, model: `${route.provider}/${route.model}` }
+      }
+      lastError = new Error(parsed === undefined ? '模型返回的建议不是有效 JSON' : '模型返回的建议内容为空')
+    }
+    throw lastError ?? new Error('单餐建议生成失败')
+  }
+
+  /**
    * Generate longevity-framework risks and advice for one record.
    * @returns {Promise<object>}
    */
-  async generateAdvice({ person, record, records, signal }) {
-    const payload = buildAdvicePayload(person, record, records)
+  async generateAdvice({ person, record, records, mealContext, signal }) {
+    const payload = buildAdvicePayload(person, record, records, mealContext)
     let lastError
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const raw = await this.complete({

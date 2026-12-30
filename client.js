@@ -5485,6 +5485,300 @@ window.__ModuleLoader__.load({
         }))
     }
 
+    function MealsTab(props) {
+      const personId = props.personId
+      const today = props.today || ''
+      const [data, setData] = useState(null)
+      const [loading, setLoading] = useState(true)
+      const [error, setError] = useState('')
+      const [busy, setBusy] = useState('')
+      const [draft, setDraft] = useState(null)
+      const [editingId, setEditingId] = useState('')
+      const [upload, setUpload] = useState({ dataUrl: '', name: '', mediaType: '', date: today, mealType: 'lunch', note: '' })
+      const [profileOpen, setProfileOpen] = useState(false)
+      const [profileForm, setProfileForm] = useState(null)
+      const [retentionForm, setRetentionForm] = useState(null)
+
+      const load = useCallback(async () => {
+        setLoading(true)
+        setError('')
+        try {
+          const state = await api('meal.state', { personId })
+          setData(state)
+          setUpload((value) => Object.assign({}, value, { date: value.date || state.today || today }))
+        } catch (failure) {
+          setError(failure.message || String(failure))
+        } finally {
+          setLoading(false)
+        }
+      }, [personId, today])
+
+      useEffect(() => { load() }, [load])
+
+      const fail = (failure) => {
+        const message = failure && failure.message ? failure.message : String(failure)
+        setError(message)
+        props.onNotice?.('err', message)
+      }
+      const mealTypes = data && Array.isArray(data.mealTypes) ? data.mealTypes : []
+      const emptyItem = () => ({ name: '', portion: '', ingredients: [], kcalMin: 0, kcalMax: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, sodium: 0, sugar: 0 })
+      const blankDraft = () => ({ date: data?.today || today, mealType: 'lunch', note: '', confidence: 'medium', uncertainties: [], questions: [], items: [emptyItem()] })
+      const draftTotals = (items) => (Array.isArray(items) ? items : []).reduce((acc, item) => {
+        acc.kcalMin += Number(item.kcalMin) || 0
+        acc.kcalMax += Number(item.kcalMax) || 0
+        acc.protein += Number(item.protein) || 0
+        acc.carbs += Number(item.carbs) || 0
+        acc.fat += Number(item.fat) || 0
+        acc.fiber += Number(item.fiber) || 0
+        acc.sodium += Number(item.sodium) || 0
+        acc.sugar += Number(item.sugar) || 0
+        return acc
+      }, { kcalMin: 0, kcalMax: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, sodium: 0, sugar: 0 })
+      const round = (value) => Math.round((Number(value) || 0) * 10) / 10
+      const updateDraft = (patch) => setDraft((value) => Object.assign({}, value, patch))
+      const updateItem = (index, patch) => setDraft((value) => Object.assign({}, value, { items: value.items.map((item, i) => i === index ? Object.assign({}, item, patch) : item) }))
+      const addItem = () => setDraft((value) => Object.assign({}, value, { items: value.items.concat([emptyItem()]) }))
+      const removeItem = (index) => setDraft((value) => Object.assign({}, value, { items: value.items.filter((_, i) => i !== index) }))
+
+      const choosePhoto = (file) => {
+        if (!file) return
+        const allowed = ['image/jpeg', 'image/png', 'image/webp']
+        if (!allowed.includes(file.type)) {
+          fail(new Error('仅支持 JPG、PNG、WebP 照片'))
+          return
+        }
+        if (file.size > 8 * 1024 * 1024) {
+          fail(new Error('照片不能超过 8MB'))
+          return
+        }
+        const reader = new FileReader()
+        reader.onload = () => setUpload((value) => Object.assign({}, value, { dataUrl: String(reader.result || ''), name: file.name, mediaType: file.type }))
+        reader.onerror = () => fail(new Error('读取照片失败，请重试'))
+        reader.readAsDataURL(file)
+      }
+
+      const analyze = async () => {
+        if (!upload.dataUrl) { fail(new Error('请先选择一张餐食照片')); return }
+        setBusy('analyze')
+        setError('')
+        try {
+          const result = await api('meal.analyze', {
+            personId,
+            image: { name: upload.name, mediaType: upload.mediaType, base64: upload.dataUrl.split(',')[1] || '' },
+            date: upload.date, mealType: upload.mealType, note: upload.note,
+          })
+          setDraft(Object.assign({}, result.draft, { date: upload.date, mealType: upload.mealType, note: upload.note }))
+          setEditingId('')
+          props.onNotice?.('ok', '照片识别完成，请核对后保存')
+        } catch (failure) { fail(failure) } finally { setBusy('') }
+      }
+
+      const saveDraft = async () => {
+        if (!draft) return
+        const items = draft.items.filter((item) => String(item.name || '').trim().length > 0)
+        if (items.length === 0) { fail(new Error('请至少填写一种食物')); return }
+        setBusy('save')
+        setError('')
+        try {
+          const payload = { personId, date: draft.date, mealType: draft.mealType, note: draft.note, items, confidence: draft.confidence, generateAdvice: true }
+          let result
+          if (editingId) result = await api('meal.update', Object.assign({}, payload, { mealId: editingId }))
+          else result = await api('meal.save', Object.assign({}, payload, { draftId: draft.draftId, uncertainties: draft.uncertainties, questions: draft.questions }))
+          setData(result.state)
+          setDraft(null)
+          setEditingId('')
+          setUpload((value) => Object.assign({}, value, { dataUrl: '', name: '', mediaType: '', note: '' }))
+          const warnings = Array.isArray(result.warnings) ? result.warnings : []
+          props.onNotice?.(warnings.length ? 'err' : 'ok', warnings.length ? warnings.join('；') : '饮食已保存')
+        } catch (failure) { fail(failure) } finally { setBusy('') }
+      }
+
+      const deleteMeal = async (meal) => {
+        if (typeof window !== 'undefined' && typeof window.confirm === 'function' && !window.confirm('确定删除这条饮食记录吗？')) return
+        setBusy('delete-' + meal.id)
+        try {
+          const result = await api('meal.delete', { personId, mealId: meal.id })
+          setData(result.state)
+          props.onNotice?.('ok', '饮食记录已删除')
+        } catch (failure) { fail(failure) } finally { setBusy('') }
+      }
+      const regenerate = async (meal) => {
+        setBusy('advice-' + meal.id)
+        try {
+          const result = await api('meal.advice', { personId, mealId: meal.id })
+          setData(result.state)
+          props.onNotice?.('ok', '建议已更新')
+        } catch (failure) { fail(failure) } finally { setBusy('') }
+      }
+      const startEdit = (meal) => {
+        setDraft({ date: meal.date, mealType: meal.mealType, note: meal.note || '', confidence: meal.confidence || 'medium', uncertainties: meal.uncertainties || [], questions: meal.questions || [], items: (meal.items || []).map((item) => Object.assign({}, emptyItem(), item)) })
+        setEditingId(meal.id)
+        setError('')
+      }
+      const openProfile = () => {
+        const profile = data?.profile || {}
+        setProfileForm({ allergies: (profile.allergies || []).join('，'), restrictions: (profile.restrictions || []).join('，'), goals: (profile.goals || []).join('，'), conditions: (profile.conditions || []).join('，'), notes: profile.notes || '' })
+        const retention = data?.retention || {}
+        setRetentionForm({ detailDays: Number(retention.detailDays) || 90, photoDays: Number(retention.photoDays) || 30, weeklyWeeks: Number(retention.weeklyWeeks) || 12 })
+        setProfileOpen(true)
+      }
+      const saveProfile = async () => {
+        setBusy('profile')
+        const split = (value) => String(value || '').split(/[,，;；\n]/).map((part) => part.trim()).filter(Boolean)
+        try {
+          const state = await api('meal.profile.update', { personId, profile: { allergies: split(profileForm.allergies), restrictions: split(profileForm.restrictions), goals: split(profileForm.goals), conditions: split(profileForm.conditions), notes: profileForm.notes || '' }, retention: retentionForm })
+          setData(state)
+          setProfileOpen(false)
+          props.onNotice?.('ok', '饮食档案与保存周期已更新')
+        } catch (failure) { fail(failure) } finally { setBusy('') }
+      }
+      const weeklyReview = async () => {
+        setBusy('weekly')
+        try {
+          const result = await api('meal.weeklyReview', { personId })
+          setData(result.state)
+          props.onNotice?.('ok', '本周饮食回顾已生成')
+        } catch (failure) { fail(failure) } finally { setBusy('') }
+      }
+
+      const renderAdvice = (advice) => {
+        if (!advice) return null
+        const section = (title, list) => Array.isArray(list) && list.length > 0
+          ? h('div', null, h('div', { style: S.adviceSectionTitle }, title), h('ul', { style: { margin: '0', paddingLeft: 18 } }, list.map((entry, index) => h('li', { key: index, style: { marginBottom: 3 } }, entry))))
+          : null
+        return h('div', { style: { marginTop: 8, padding: '10px 12px', borderRadius: 8, background: C.layer2 } },
+          h('div', { style: { fontWeight: 600, marginBottom: 4 } }, advice.summary || '单餐建议'),
+          section('做得好的方面', advice.positives),
+          section('需要注意', advice.cautions),
+          section('可以这样调整', advice.suggestions),
+          section('依据', advice.basis),
+          advice.disclaimer ? h('div', { style: Object.assign({}, S.muted, { marginTop: 6 }) }, advice.disclaimer) : null)
+      }
+
+      const inputRow = (label, value, onChange, type) => h(Field, { label }, h(TextInput, { type: type || 'text', value: value === undefined || value === null ? '' : value, onChange: (next) => onChange(type === 'number' ? (next === '' ? 0 : Number(next)) : next) }))
+      const draftItemRow = (item, index) => h('div', { key: index, style: Object.assign({}, S.listItem, { padding: '8px 0' }) },
+        h('div', { style: { flex: 1, minWidth: 0 } },
+          h('div', { style: S.row },
+            h('div', { style: { flex: 1 } }, inputRow('食物名称', item.name, (value) => updateItem(index, { name: value }))),
+            h('div', { style: { width: 110 } }, inputRow('份量', item.portion, (value) => updateItem(index, { portion: value })))),
+          h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '0 8px' } },
+            inputRow('热量下限', item.kcalMin, (value) => updateItem(index, { kcalMin: value }), 'number'),
+            inputRow('热量上限', item.kcalMax, (value) => updateItem(index, { kcalMax: value }), 'number'),
+            inputRow('蛋白质 g', item.protein, (value) => updateItem(index, { protein: value }), 'number'),
+            inputRow('碳水 g', item.carbs, (value) => updateItem(index, { carbs: value }), 'number'),
+            inputRow('脂肪 g', item.fat, (value) => updateItem(index, { fat: value }), 'number'),
+            inputRow('纤维 g', item.fiber, (value) => updateItem(index, { fiber: value }), 'number'),
+            inputRow('钠 mg', item.sodium, (value) => updateItem(index, { sodium: value }), 'number'),
+            inputRow('糖 g', item.sugar, (value) => updateItem(index, { sugar: value }), 'number'))),
+        draft.items.length > 1 ? h(Button, { small: true, kind: 'danger', onClick: () => removeItem(index) }, '移除') : null)
+      const draftEditor = draft ? h('div', { style: S.card },
+        h('div', { style: S.cardHead },
+          h('div', { style: S.cardTitle }, editingId ? '编辑饮食记录' : draft.draftId ? '核对照片识别结果' : '手动补录饮食'),
+          h(Button, { small: true, onClick: () => { setDraft(null); setEditingId('') } }, '放弃')),
+        h('div', { style: S.grid3 },
+          inputRow('日期', draft.date, (value) => updateDraft({ date: value }), 'date'),
+          h(Field, { label: '餐次' }, h('select', { style: S.input, value: draft.mealType, onChange: (event) => updateDraft({ mealType: event.target.value }) }, mealTypes.map((type) => h('option', { key: type.key, value: type.key }, type.label)))),
+          inputRow('备注', draft.note, (value) => updateDraft({ note: value }))),
+        (draft.questions && draft.questions.length > 0) || (draft.uncertainties && draft.uncertainties.length > 0)
+          ? h('div', { style: Object.assign({}, S.muted, { marginTop: 8 }) },
+              (draft.questions || []).map((question, index) => h('div', { key: 'q' + index }, '需确认：' + question)),
+              (draft.uncertainties || []).map((item, index) => h('div', { key: 'u' + index }, '不确定：' + item)))
+          : null,
+        h('div', { style: { marginTop: 10 } },
+          (draft.items || []).map(draftItemRow),
+          h(Button, { small: true, onClick: addItem }, '添加食物')),
+        h('div', { style: Object.assign({}, S.muted, { marginTop: 8 }) }, '合计估算：' + draftTotals(draft.items).kcalMin + '–' + draftTotals(draft.items).kcalMax + ' kcal，蛋白质 ' + round(draftTotals(draft.items).protein) + ' g，碳水 ' + round(draftTotals(draft.items).carbs) + ' g，脂肪 ' + round(draftTotals(draft.items).fat) + ' g；估算值可在保存前修正。'),
+        h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 10 } },
+          h(Button, { kind: 'primary', disabled: busy === 'save', onClick: saveDraft }, busy === 'save' ? '保存中…' : '保存餐食并生成建议'))) : null
+
+      const summaryCard = (windowDays, title) => {
+        const summary = data && data.summaries ? data.summaries[windowDays] : null
+        if (!summary) return null
+        return h('div', { key: windowDays, style: S.stat },
+          h('div', { style: S.statLabel }, title),
+          h('div', { style: S.statValue }, summary.mealCount + ' 餐'),
+          h('div', { style: S.muted }, '日均 ' + Math.round(summary.avgKcalPerDay || 0) + ' kcal · ' + summary.recordedDays + ' 天有记录'))
+      }
+      const meal = (item) => h('div', { key: item.id, style: S.card },
+        h('div', { style: S.cardHead },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+            h('strong', null, item.date + ' · ' + (item.mealTypeLabel || item.mealType)),
+            h(Chip, { tone: item.confidence === 'low' ? 'warn' : 'idle' }, item.confidence === 'high' ? '识别可信' : item.confidence === 'low' ? '需重点核对' : '估算'),
+            item.corrected ? h(Chip, { tone: 'brand' }, '已修正') : null,
+            h('span', { style: S.muted }, Math.round(item.totals?.kcalMin || 0) + '–' + Math.round(item.totals?.kcalMax || 0) + ' kcal')),
+          h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+            h(Button, { small: true, disabled: Boolean(busy), onClick: () => regenerate(item) }, busy === 'advice-' + item.id ? '生成中…' : '重新生成建议'),
+            h(Button, { small: true, onClick: () => startEdit(item) }, '编辑'),
+            h(Button, { small: true, kind: 'danger', disabled: Boolean(busy), onClick: () => deleteMeal(item) }, '删除'))),
+        h('div', { style: { display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-start' } },
+          item.photoUrl ? h('img', { src: item.photoUrl, alt: '餐食照片', style: { width: 112, height: 112, objectFit: 'cover', borderRadius: 8, border: '1px solid ' + C.border } }) : null,
+          h('div', { style: { flex: 1, minWidth: 220 } },
+            (item.items || []).map((food, index) => h('div', { key: index, style: Object.assign({}, S.muted, { color: C.text }) }, (food.name || '未命名食物') + (food.portion ? '（' + food.portion + '）' : '') + ' · ' + Math.round(food.kcalMin || 0) + '–' + Math.round(food.kcalMax || 0) + ' kcal')),
+            h('div', { style: Object.assign({}, S.muted, { marginTop: 4 }) }, '蛋白质 ' + round(item.totals?.protein) + ' g · 碳水 ' + round(item.totals?.carbs) + ' g · 脂肪 ' + round(item.totals?.fat) + ' g · 钠 ' + Math.round(item.totals?.sodium || 0) + ' mg'),
+            item.note ? h('div', { style: Object.assign({}, S.muted, { marginTop: 4 }) }, '备注：' + item.note) : null,
+            item.photoExpired ? h('div', { style: Object.assign({}, S.muted, { marginTop: 4 }) }, '照片已按保存周期删除，营养估算仍保留。') : null)),
+        renderAdvice(item.advice))
+
+      if (loading && !data) return h('div', { style: S.empty }, '正在加载饮食记忆…')
+      return h('div', null,
+        error ? h('div', { style: S.warnBox }, error) : null,
+        h('div', { style: S.card },
+          h('div', { style: S.cardHead },
+            h('div', { style: S.cardTitle }, '饮食记忆'),
+            h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+              h(Button, { small: true, onClick: () => setDraft(blankDraft()) }, '手动补录'),
+              h(Button, { small: true, onClick: openProfile }, '档案与保存周期'))),
+          h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 } },
+            summaryCard(7, '近 7 天'), summaryCard(30, '近 30 天'), summaryCard(90, '近 90 天')),
+          data?.profile && (data.profile.allergies?.length > 0 || data.profile.restrictions?.length > 0 || data.profile.goals?.length > 0 || data.profile.conditions?.length > 0)
+            ? h('div', { style: Object.assign({}, S.muted, { marginTop: 8 }) }, '饮食档案：' + [
+                data.profile.allergies?.length ? '过敏 ' + data.profile.allergies.join('、') : '',
+                data.profile.restrictions?.length ? '限制 ' + data.profile.restrictions.join('、') : '',
+                data.profile.goals?.length ? '目标 ' + data.profile.goals.join('、') : '',
+                data.profile.conditions?.length ? '需注意 ' + data.profile.conditions.join('、') : '',
+              ].filter(Boolean).join('；'))
+            : null,
+          h('div', { style: Object.assign({}, S.muted, { marginTop: 8 }) }, '照片识别只生成草稿，核对并保存后才会写入饮食时间线；照片与明细按所设周期自动清理，周汇总与周回顾保留。')),
+        profileOpen && profileForm && retentionForm ? h('div', { style: S.card },
+          h('div', { style: S.cardTitle, marginBottom: 6 }, '饮食档案与保存周期'),
+          h('div', { style: S.grid2 },
+            inputRow('过敏原（逗号分隔）', profileForm.allergies, (value) => setProfileForm(Object.assign({}, profileForm, { allergies: value }))),
+            inputRow('饮食限制/偏好', profileForm.restrictions, (value) => setProfileForm(Object.assign({}, profileForm, { restrictions: value }))),
+            inputRow('饮食目标', profileForm.goals, (value) => setProfileForm(Object.assign({}, profileForm, { goals: value }))),
+            inputRow('需要特别注意的情况', profileForm.conditions, (value) => setProfileForm(Object.assign({}, profileForm, { conditions: value })))),
+          inputRow('其他备注', profileForm.notes, (value) => setProfileForm(Object.assign({}, profileForm, { notes: value }))),
+          h('div', { style: S.grid3 },
+            h(Field, { label: '明细保存天数' }, h('select', { style: S.input, value: retentionForm.detailDays, onChange: (event) => setRetentionForm(Object.assign({}, retentionForm, { detailDays: Number(event.target.value) })) }, (data?.retentionOptions?.detailDays || [0, 30, 90, 365]).map((value) => h('option', { key: value, value }, value === 0 ? '不保存明细' : value + ' 天')))),
+            h(Field, { label: '照片保存天数' }, h('select', { style: S.input, value: retentionForm.photoDays, onChange: (event) => setRetentionForm(Object.assign({}, retentionForm, { photoDays: Number(event.target.value) })) }, (data?.retentionOptions?.photoDays || [0, 30, 90, 365]).map((value) => h('option', { key: value, value }, value === 0 ? '不保存照片' : value + ' 天')))),
+            h(Field, { label: '周汇总保留' }, h('select', { style: S.input, value: retentionForm.weeklyWeeks, onChange: (event) => setRetentionForm(Object.assign({}, retentionForm, { weeklyWeeks: Number(event.target.value) })) }, (data?.retentionOptions?.weeklyWeeks || [4, 12, 26, 52]).map((value) => h('option', { key: value, value }, value + ' 周'))))),
+          h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 10 } },
+            h(Button, { onClick: () => setProfileOpen(false), disabled: busy === 'profile' }, '取消'),
+            h(Button, { kind: 'primary', onClick: saveProfile, disabled: busy === 'profile' }, busy === 'profile' ? '保存中…' : '保存设置'))) : null,
+        h('div', { style: S.card },
+          h('div', { style: S.cardHead }, h('div', { style: S.cardTitle }, '拍照记录一餐')),
+          h('div', { style: S.grid3 },
+            h(Field, { label: '餐食照片' }, h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', onChange: (event) => choosePhoto(event.target.files && event.target.files[0]) })),
+            inputRow('日期', upload.date, (value) => setUpload(Object.assign({}, upload, { date: value })), 'date'),
+            h(Field, { label: '餐次' }, h('select', { style: S.input, value: upload.mealType, onChange: (event) => setUpload(Object.assign({}, upload, { mealType: event.target.value })) }, mealTypes.map((type) => h('option', { key: type.key, value: type.key }, type.label))))),
+          inputRow('备注（可选）', upload.note, (value) => setUpload(Object.assign({}, upload, { note: value }))),
+          upload.dataUrl ? h('img', { src: upload.dataUrl, alt: '待识别餐食预览', style: { maxWidth: 180, maxHeight: 180, objectFit: 'cover', borderRadius: 8, marginTop: 8, border: '1px solid ' + C.border } }) : null,
+          h('div', { style: { display: 'flex', justifyContent: 'flex-end', marginTop: 10 } },
+            h(Button, { kind: 'primary', disabled: busy === 'analyze' || !upload.dataUrl, onClick: analyze }, busy === 'analyze' ? '识别中…' : '开始识别（生成草稿）'))),
+        draftEditor,
+        data && data.weekly && data.weekly.length > 0 ? h('div', { style: S.card },
+          h('div', { style: S.cardHead },
+            h('div', { style: S.cardTitle }, '周汇总与饮食回顾'),
+            h(Button, { small: true, disabled: busy === 'weekly', onClick: weeklyReview }, busy === 'weekly' ? '生成中…' : '生成本周饮食回顾')),
+          data.weekly.slice().reverse().slice(0, 8).map((week) => h('div', { key: week.weekStart, style: Object.assign({}, S.listItem, { flexDirection: 'column', gap: 4 }) },
+            h('div', { style: S.row }, h('strong', null, week.weekStart + ' 起一周'), h('span', { style: S.muted }, (week.mealCount || 0) + ' 餐 · 日均约 ' + Math.round(week.avgKcalPerDay || 0) + ' kcal' + (week.highSodiumCount ? ' · 高钠餐 ' + week.highSodiumCount : '') + (week.highSugarCount ? ' · 高糖餐 ' + week.highSugarCount : ''))),
+            week.review ? renderAdvice(Object.assign({}, week.review, { disclaimer: week.review.disclaimer || '周回顾为生活方式参考，不能替代医生或注册营养师建议。' })) : h('div', { style: S.muted }, '本周回顾尚未生成。')))) : null,
+        h('div', { style: S.card },
+          h('div', { style: S.cardHead },
+            h('div', { style: S.cardTitle }, '饮食时间线（' + (data?.meals?.length || 0) + '）'),
+            h(Button, { small: true, onClick: load }, '刷新')),
+          data && data.meals && data.meals.length > 0 ? data.meals.map(meal) : h('div', { style: S.muted }, '暂无饮食记录。上传照片或手动补录一餐开始记录。')))
+    }
+
     function HealthPanel() {
       const [view, setView] = useState({ status: 'loading', people: [], dataDir: '', today: '', model: undefined, error: '' })
       const [selectedId, setSelectedId] = useState(null)
@@ -6027,6 +6321,7 @@ window.__ModuleLoader__.load({
         ['overview', '概览'],
         ['followups', '复查提醒'],
         ['comparison', '指标对比'],
+        ['meals', '饮食记忆'],
         ['memory', '长期记忆'],
         ['hypotheses', '可能的问题'],
         ['history', '历史记录'],
@@ -6047,6 +6342,8 @@ window.__ModuleLoader__.load({
           tabContent = h(FollowupsTab, { key: person.id, detail, today: view.today || '', onRefresh: refreshAll, onNotice: showNotice, onExport: openSummary })
         } else if (tab === 'comparison') {
           tabContent = h(ComparisonTab, { key: person.id, detail })
+        } else if (tab === 'meals') {
+          tabContent = h(MealsTab, { key: person.id, personId: person.id, today: view.today || '', onNotice: showNotice })
         } else if (tab === 'memory') {
           tabContent = h(MemoryTab, {
             key: person.id,
