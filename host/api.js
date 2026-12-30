@@ -20,6 +20,7 @@ import { CATEGORY_LABELS } from './memory.js'
 import { assessReportQuality, compareIndicators, normalizeIndicatorEvidence } from './health-insights.js'
 import { followupSummary, suggestFollowups } from './followups.js'
 import { buildVisitSummary } from './visit-summary.js'
+import { mealVisitText } from './meals.js'
 
 const JSON_LIMIT = 24 * 1024 * 1024
 const MAX_IMAGES = 6
@@ -164,13 +165,21 @@ function draftRow(row, person, rawText) {
  * @param {import('./llm.js').HealthAdvisor} options.advisor
  * @param {() => object} options.config
  */
-export function createApiHandler({ store, advisor, config, memory, inference, getSpeech, getAttachments, deepAnalysis }) {
+export function createApiHandler({ store, advisor, config, memory, inference, getSpeech, getAttachments, deepAnalysis, meals }) {
   /** Friendly 503 when the optional deep-analysis manager was not injected. */
   const requireDeepAnalysis = () => {
     if (deepAnalysis === undefined || deepAnalysis === null) {
       throw Object.assign(new Error('深度分析功能未启用'), { statusCode: 503 })
     }
     return deepAnalysis
+  }
+
+  /** Friendly 503 when meal memory was not injected. */
+  const requireMeals = () => {
+    if (meals === undefined || meals === null) {
+      throw Object.assign(new Error('饮食记忆功能未启用'), { statusCode: 503 })
+    }
+    return meals
   }
 
   /** Generate advice for one stored record. */
@@ -183,7 +192,15 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
     const records = await store.listRecords(personId)
     const record = records.find((entry) => entry.id === recordId)
     if (record === undefined) throw Object.assign(new Error('记录不存在'), { statusCode: 404 })
-    const advice = await advisor.generateAdvice({ person, record, records })
+    let mealContext = ''
+    if (meals !== undefined) {
+      try {
+        mealContext = await meals.promptContext(personId, { today: localDate() })
+      } catch {
+        mealContext = ''
+      }
+    }
+    const advice = await advisor.generateAdvice({ person, record, records, ...(mealContext ? { mealContext } : {}) })
     await store.saveAdvice(personId, advice)
     return advice
   }
@@ -458,6 +475,34 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
     res.end(file.data)
   }
 
+  /** Serve one meal photo that has not yet reached its retention limit. */
+  const handleMealPhoto = async (req, res, pathname) => {
+    const manager = requireMeals()
+    const prefix = '/health-manager/api/meal/photo/'
+    const rest = decodePath(pathname.slice(prefix.length))
+    const slash = rest.indexOf('/')
+    if (slash <= 0 || slash === rest.length - 1) throw Object.assign(new Error('照片路径无效'), { statusCode: 400 })
+    const personId = rest.slice(0, slash)
+    const mealId = rest.slice(slash + 1)
+    let file
+    try {
+      file = await manager.readPhoto(personId, mealId)
+    } catch (error) {
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : 500
+      if (statusCode === 404) throw Object.assign(new Error('饮食照片不存在或已过期'), { statusCode: 404 })
+      if (statusCode === 400) throw Object.assign(new Error(error.message || '照片路径无效'), { statusCode: 400 })
+      throw error
+    }
+    const encoded = encodeURIComponent(file.fileName)
+    res.writeHead(200, {
+      'content-type': file.mime,
+      'content-length': file.data.length,
+      'content-disposition': `inline; filename*=UTF-8''${encoded}`,
+      'cache-control': 'private, max-age=300',
+    })
+    res.end(file.data)
+  }
+
   /** Dispatch one JSON action. */
   const handleAction = async (action, payload, res) => {
     switch (action) {
@@ -698,6 +743,15 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
             inferenceState = { alerts: state?.alerts ?? [], hypotheses: state?.hypotheses ?? [] }
           } catch {}
         }
+        let mealSummary = ''
+        if (meals !== undefined) {
+          try {
+            const mealStats = await meals.summary(payload.personId, { days: 30, today: localDate() })
+            mealSummary = mealVisitText(mealStats)
+          } catch {
+            mealSummary = ''
+          }
+        }
         const summary = buildVisitSummary({
           person,
           records,
@@ -705,10 +759,92 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
           inference: inferenceState,
           followups,
           advice,
+          mealSummary,
           days: payload.days,
           today: localDate(),
         })
         return sendJson(res, 200, { ok: true, data: summary })
+      }
+      case 'meal.state': {
+        if (typeof payload?.personId !== 'string') throw Object.assign(new Error('缺少成员 ID'), { statusCode: 400 })
+        return sendJson(res, 200, { ok: true, data: await requireMeals().state(payload.personId, { today: payload.today }) })
+      }
+      case 'meal.profile.update': {
+        if (typeof payload?.personId !== 'string') throw Object.assign(new Error('缺少成员 ID'), { statusCode: 400 })
+        const state = await requireMeals().updateProfile(payload.personId, {
+          profile: payload.profile,
+          retention: payload.retention,
+          today: payload.today,
+        })
+        return sendJson(res, 200, { ok: true, data: state })
+      }
+      case 'meal.analyze': {
+        if (typeof payload?.personId !== 'string') throw Object.assign(new Error('缺少成员 ID'), { statusCode: 400 })
+        const draft = await requireMeals().analyze(payload.personId, {
+          image: payload.image,
+          date: payload.date,
+          mealType: payload.mealType,
+          note: payload.note,
+          today: payload.today,
+        })
+        return sendJson(res, 200, { ok: true, data: { draft } })
+      }
+      case 'meal.save': {
+        if (typeof payload?.personId !== 'string') throw Object.assign(new Error('缺少成员 ID'), { statusCode: 400 })
+        const result = await requireMeals().save(payload.personId, {
+          draftId: payload.draftId,
+          date: payload.date,
+          mealType: payload.mealType,
+          note: payload.note,
+          items: payload.items,
+          confidence: payload.confidence,
+          uncertainties: payload.uncertainties,
+          questions: payload.questions,
+          generateAdvice: payload.generateAdvice,
+          today: payload.today,
+        })
+        return sendJson(res, 200, { ok: true, data: result })
+      }
+      case 'meal.update': {
+        if (typeof payload?.personId !== 'string' || typeof payload?.mealId !== 'string') {
+          throw Object.assign(new Error('缺少成员或饮食记录 ID'), { statusCode: 400 })
+        }
+        const patch = payload.patch !== null && typeof payload.patch === 'object'
+          ? payload.patch
+          : {
+              ...(payload.date !== undefined ? { date: payload.date } : {}),
+              ...(payload.mealType !== undefined ? { mealType: payload.mealType } : {}),
+              ...(payload.note !== undefined ? { note: payload.note } : {}),
+              ...(payload.items !== undefined ? { items: payload.items } : {}),
+            }
+        const result = await requireMeals().update(payload.personId, payload.mealId, {
+          ...patch,
+          generateAdvice: payload.generateAdvice,
+          today: payload.today ?? patch.today,
+        })
+        return sendJson(res, 200, { ok: true, data: result })
+      }
+      case 'meal.delete': {
+        if (typeof payload?.personId !== 'string' || typeof payload?.mealId !== 'string') {
+          throw Object.assign(new Error('缺少成员或饮食记录 ID'), { statusCode: 400 })
+        }
+        return sendJson(res, 200, { ok: true, data: await requireMeals().delete(payload.personId, payload.mealId) })
+      }
+      case 'meal.advice': {
+        if (typeof payload?.personId !== 'string' || typeof payload?.mealId !== 'string') {
+          throw Object.assign(new Error('缺少成员或饮食记录 ID'), { statusCode: 400 })
+        }
+        const advice = await requireMeals().advice(payload.personId, payload.mealId)
+        const state = await requireMeals().state(payload.personId)
+        return sendJson(res, 200, { ok: true, data: { advice, state } })
+      }
+      case 'meal.summary': {
+        if (typeof payload?.personId !== 'string') throw Object.assign(new Error('缺少成员 ID'), { statusCode: 400 })
+        return sendJson(res, 200, { ok: true, data: await requireMeals().summary(payload.personId, { days: payload.days, today: payload.today }) })
+      }
+      case 'meal.weeklyReview': {
+        if (typeof payload?.personId !== 'string') throw Object.assign(new Error('缺少成员 ID'), { statusCode: 400 })
+        return sendJson(res, 200, { ok: true, data: await requireMeals().weeklyReview(payload.personId, { weekStart: payload.weekStart, today: payload.today }) })
       }
       case 'memory.state': {
         if (typeof payload?.personId !== 'string') throw Object.assign(new Error('缺少成员参数'), { statusCode: 400 })
@@ -832,6 +968,7 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
       if (pathname === '/health-manager/api/upload' && req.method === 'POST') return await handleUpload(req, res)
       if (pathname === '/health-manager/api/memory/upload' && req.method === 'POST') return await handleMemoryUpload(req, res)
       if (pathname.startsWith('/health-manager/api/memory/file/') && req.method === 'GET') return await handleMemoryFile(req, res, pathname)
+      if (pathname.startsWith('/health-manager/api/meal/photo/') && req.method === 'GET') return await handleMealPhoto(req, res, pathname)
       if (pathname.startsWith('/health-manager/api/file/') && req.method === 'GET') return await handleFile(req, res, pathname)
       if (pathname === '/health-manager/api' && req.method === 'POST') {
         const body = await readJsonBody(req)

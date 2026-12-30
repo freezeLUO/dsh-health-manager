@@ -13,6 +13,7 @@ import { HealthAdvisor } from './host/llm.js'
 import { HealthMemory } from './host/memory.js'
 import { HealthInference } from './host/inference.js'
 import { HealthDeepAnalysis } from './host/deep-analysis.js'
+import { HealthMeals } from './host/meals.js'
 import { createApiHandler } from './host/api.js'
 import { registerHealthTools } from './host/tools.js'
 import { registerHealthMemoryTools } from './host/memory-tools.js'
@@ -43,6 +44,7 @@ export function apply(ctx, config) {
   })
   const memory = new HealthMemory({ store })
   const inference = new HealthInference({ store, memory, advisor, config: () => settings })
+  const meals = new HealthMeals({ store, advisor, config: () => settings })
   // Deep analysis (Agent mode) is user-triggered only: no record/memory hook
   // starts it, and it keeps its own storage under each person's folder.
   const deepAnalysis = new HealthDeepAnalysis({
@@ -71,6 +73,7 @@ export function apply(ctx, config) {
       memory,
       inference,
       deepAnalysis,
+      meals,
       getSpeech: () => ctx.get('speechController'),
       getAttachments: () => ctx.get('attachments'),
     })
