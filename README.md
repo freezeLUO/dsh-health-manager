@@ -3,7 +3,7 @@
 [![Release](https://img.shields.io/github/v/release/freezeLUO/dsh-health-manager?label=release&color=2f9e6e&style=flat-square)](https://github.com/freezeLUO/dsh-health-manager/releases/latest)
 [![CI](https://github.com/freezeLUO/dsh-health-manager/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/freezeLUO/dsh-health-manager/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/freezeLUO/dsh-health-manager?color=2f9e6e&style=flat-square)](LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-0.3.0--rc.5-2f9e6e?style=flat-square)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-0.4.0--rc.2-2f9e6e?style=flat-square)](https://github.com/deepseek-ai/deepseek-harness)
 [![Node](https://img.shields.io/badge/node-%3E%3D22-2f9e6e?style=flat-square)](https://nodejs.org/)
 [![local-first](https://img.shields.io/badge/local--first-privacy-2f9e6e?style=flat-square)](#数据与隐私)
 
@@ -54,7 +54,7 @@
 
 ### 环境要求
 
-- **DeepSeek Harness** `^0.4.0-rc.1`（已在 `0.4.0-rc.1` 的 desktop profile 上完成加载验证）
+- **DeepSeek Harness** `^0.4.0-rc.1`（兼容 DSH 0.4.x；已在 `0.4.0-rc.2` 的 desktop profile 上完成加载验证）
 - **Node.js** >= 22 与 **pnpm**
 - 完整界面需要 DSH Web GUI；体检报告识别需要可用的多模态模型；深度分析需要支持工具调用的模型
 - 模型、语音与 agents 服务默认跟随 DSH 当前配置，无需在插件里另外填写 API Key
@@ -63,10 +63,10 @@
 
 ```sh
 # 1）从 GitHub 标签安装（推荐；本机 profile 为 desktop）
-dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.5.2'
+dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.5.7'
 
 # 公开仓库也可使用简写
-dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.5.2
+dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.5.7
 ```
 
 从本地目录安装：
@@ -76,7 +76,7 @@ pnpm install   # 安装插件依赖（含内置 PDF 渲染引擎 @hyzyla/pdfium�
 dsh plugin --profile desktop add <本目录的绝对路径>
 ```
 
-把 `desktop` 换成实际 profile 名（如 `web`）。也可以在 DSH Web UI 的插件管理面板中安装本地目录，或[下载 Release](https://github.com/freezeLUO/dsh-health-manager/releases/latest) 中的 `dsh-plugin-health-manager-0.5.2.tgz` 后安装。卸载：
+把 `desktop` 换成实际 profile 名（如 `web`）。也可以在 DSH Web UI 的插件管理面板中安装本地目录，或[下载 Release](https://github.com/freezeLUO/dsh-health-manager/releases/latest) 中的 `dsh-plugin-health-manager-0.5.7.tgz` 后安装。卸载：
 
 ```sh
 dsh plugin --profile desktop remove dsh-plugin-health-manager
@@ -156,7 +156,7 @@ dsh plugin --profile desktop remove dsh-plugin-health-manager
 #### 只读与安全边界
 
 - **只读工具**：深度 Agent 只装配 5 个快照绑定的只读查询工具（`deep_overview`、`deep_list_records`、`deep_get_record`、`deep_search_memory`、`deep_trends`）和 1 个结果提交工具 `submit_deep_analysis`；`agentCtx.tools.restrict({ allow: [] })` 会移除继承的写库、文件、Shell、Web 等工具，并额外注册工具 guard 仅放行上述 6 个名称。工具服务端绑定当前成员，不能查询其他成员。
-  - **beta 已知限制**：在当前 DSH `0.4.0-rc.1` 下，若 profile 启用了 CUA，CUA 提供方仍会向会话工具 schema 注入 `cua_run_code`（其子作用域注册不受 `tools.restrict` 影响）。这是当前 beta 未完全收紧的边界，计划在后续版本改为彻底不注入；在此之前请勿把它当作对抗不可信输入的强隔离。
+- **beta 已知限制**：在当前 DSH `0.4.0-rc.2` 下，若 profile 启用了 CUA，CUA 提供方仍会向会话工具 schema 注入 `cua_run_code`（其子作用域注册不受 `tools.restrict` 影响）。这是当前 beta 未完全收紧的边界，计划在后续版本改为彻底不注入；在此之前请勿把它当作对抗不可信输入的强隔离。
 - **冻结证据快照**：分析开始时生成去标识化（成员姓名→“成员”）的证据快照；本次运行的工具只读取该快照，结果用快照哈希判断是否过期。分析期间新增数据不会导致引用漂移。
 - **强制预算**：DSH agent loop 本身没有内置步数预算，插件通过 `agent/pre-step` 监听、工具计数、墙钟定时器与 `agent.cancel()` 强制限制；默认安全上限为 **30 步 / 80 次只读工具调用 / 30 分钟**（单次工具输出 8000 字符、累计 160000 字符），超限结果不保存为有效结论。提示词明确这些是安全护栏而非目标，通常 3–8 步即可完成；避免模型为了用满预算而低效循环。每次模型请求默认 `maxOutputTokens: 24000`、`reasoningEffort: low`，避免推理模型的内部思考先耗尽输出预算而无法提交。
 - **后台低优先级慢跑**：第一个模型步骤在确认后立即开始；后续步骤之间默认停顿 `stepPacingMs`（1.2 秒）。如果启动下一步时 `ctx.agents.list()` 显示还有其它 DSH Agent 正在运行（前台对话、子代理、侧边会话等），深度分析会让行，等待前台空闲 `foregroundQuietMs`（1.5 秒）后再继续；每个步骤最多让行 `foregroundYieldMaxMs`（30 秒），避免无限饿死。前台一直忙碌时最多等待 30 秒后仍会继续推进；空闲时不会额外等待。等待期间停止/取消/超时以约 200ms 切片及时响应，等待时间计入 30 分钟墙钟。`cooperateWithForeground: false` 可关闭让行，`stepPacingMs: 0` 可关闭步骤停顿。前端运行中轮询为 2 秒（隐藏页约 6 秒），离开「深度分析」tab 或切换成员不会停止后台运行。
@@ -240,12 +240,12 @@ dsh plugin --profile desktop remove dsh-plugin-health-manager
 
 ## 开发与测试
 
-纯 JavaScript（ESM），无需构建：Host 入口 `index.js`，Client 模块 `client.js`，Host 逻辑在 `host/`（`store.js`、`indicators.js`、`longevity.js`、`llm.js`、`memory.js`、`inference.js` / `inference-rules.js`、`deep-*.js`、`memory-tools.js`、`tools.js`、`pdf-images.js`、`api.js`），界面代码打包在 `client.js`，多语言文案在 `locale/`。本地开发先执行一次 `pnpm install` 安装依赖（`@hyzyla/pdfium` 提供内置 PDF 渲染引擎）；改动后重启 `dsh web` 或让插件重新加载。面板代码更新后，刷新一次 Web 页面即可加载最新客户端代码；Host 改动需要重启/重载插件。
+纯 JavaScript（ESM），无需构建：Host 入口 `index.js`，Client 模块 `client.js`，Host 逻辑在 `host/`（`store.js`、`indicators.js`、`longevity.js`、`llm.js`、`memory.js`、`inference.js` / `inference-rules.js`、`deep-*.js`、`followups.js`、`health-insights.js`、`meals.js`、`visit-summary.js`、`memory-tools.js`、`tools.js`、`pdf-images.js`、`api.js`），界面代码打包在 `client.js`，多语言文案在 `locale/`。本地开发先执行一次 `pnpm install` 安装依赖（`@hyzyla/pdfium` 提供内置 PDF 渲染引擎）；改动后重启 `dsh web` 或让插件重新加载。面板代码更新后，刷新一次 Web 页面即可加载最新客户端代码；Host 改动需要重启/重载插件。
 
 自检（无需浏览器、不调用真实模型）：
 
 ```sh
-pnpm test                        # 依次运行以下 13 项检查（等价于 node test/run-all.mjs）
+pnpm test                        # 依次运行以下 15 项检查（等价于 node test/run-all.mjs）
 
 node test/activation-check.mjs   # Host：冷启动时等待 webServer / tools 就绪并注册路由与工具
 node test/selftest.mjs           # Host：指标计算、健康 JSON 读写、建议解析
@@ -259,16 +259,23 @@ node test/deep-analysis-check.mjs # Host：深度分析快照/校验/预算/Agen
 node test/deep-core-check.mjs    # Host：深度建议规则、快照哈希/去标识化、提交校验、深度存储
 node test/deep-tools-check.mjs   # Host：深度只读工具分页/预算/超时/提交状态机
 node test/deep-ui-check.mjs      # Client+Host 契约：真实校验结果渲染深度分析 tab 各状态（桩 React）
+node test/insights-followup-check.mjs # Host：体检识别质量与原文证据、指标趋势对比、复查待办、就医摘要
+node test/meals-check.mjs        # Host：饮食记忆、营养估算、单餐建议、周回顾与保留策略
 node test/integration-check.mjs  # Host：多成员记忆、推理与工具注册集成流程（桩模型）
 ```
 
-最近一次本地自检（2026-12-27）：以上 13 项全部以退出码 `0` 通过。真实 DSH + 真实模型环境下的联调记录见 **[docs/verification.md](docs/verification.md)**；参与贡献请先阅读 **[CONTRIBUTING.md](CONTRIBUTING.md)**。
+最近一次本地自检（2026-12-30）：以上 15 项检查单独运行均通过（Windows 下 `pnpm test` 偶发临时文件 `EPERM`，可重跑失败项）。真实 DSH + 真实模型环境下的联调记录见 **[docs/verification.md](docs/verification.md)**；参与贡献请先阅读 **[CONTRIBUTING.md](CONTRIBUTING.md)**。
 
 ## 版本与更新
 
 | 版本 | 日期 | 亮点 |
 |---|---|---|
-| **v0.5.2** | 2026-12-27 | 适配 DSH 0.4：`engines.dsh` 更新为 `^0.4.0-rc.1` |
+| **v0.5.7** | 2026-12-30 | 饮食照片记忆：照片识别草稿、可编辑确认、营养估算与饮食档案、单餐建议与周回顾 |
+| v0.5.6 | 2026-12-29 | 体检报告识别质量检查与原文证据、指标趋势对比、复查待办与就医摘要导出 |
+| v0.5.5 | 2026-12-28 | 适配 DSH 深色主题：主按钮、提示条、弹窗与焦点态改用主题变量 |
+| v0.5.4 | 2026-12-28 | 修复风险假设重新评估时的 JSON 截断问题，截断错误提示更明确 |
+| v0.5.3 | 2026-12-28 | 安全与健壮性修复：API 错误响应、报告文件路径限制、记忆追加换行与字符串校验 |
+| v0.5.2 | 2026-12-27 | 适配 DSH 0.4：`engines.dsh` 更新为 `^0.4.0-rc.1` |
 | v0.5.1 | 2026-12-27 | 修复冷启动后 HTTP 405、健康工具未注册的问题 |
 | v0.5.0 | 2026-12-26 | 深度分析预算放宽至 30 步 / 80 次只读检索 / 30 分钟；低优先级后台慢跑与前台让行 |
 | v0.4.1 | 2026-12-26 | 深度分析（Agent 模式）：只读 side 会话、严格校验、证据可视化结果页 |

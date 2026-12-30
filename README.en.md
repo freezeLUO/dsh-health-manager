@@ -5,7 +5,7 @@
 [![Release](https://img.shields.io/github/v/release/freezeLUO/dsh-health-manager?label=release&color=2f9e6e&style=flat-square)](https://github.com/freezeLUO/dsh-health-manager/releases/latest)
 [![CI](https://github.com/freezeLUO/dsh-health-manager/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/freezeLUO/dsh-health-manager/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/freezeLUO/dsh-health-manager?color=2f9e6e&style=flat-square)](LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-0.3.0--rc.5-2f9e6e?style=flat-square)](https://github.com/deepseek-ai/deepseek-harness)
+[![DSH](https://img.shields.io/badge/DSH-0.4.0--rc.2-2f9e6e?style=flat-square)](https://github.com/deepseek-ai/deepseek-harness)
 [![Node](https://img.shields.io/badge/node-%3E%3D22-2f9e6e?style=flat-square)](https://nodejs.org/)
 [![local-first](https://img.shields.io/badge/local--first-privacy-2f9e6e?style=flat-square)](#data-and-privacy)
 
@@ -56,7 +56,7 @@ A **local-first plugin** for managing your own and your family's health inside [
 
 ### Requirements
 
-- **DeepSeek Harness** `^0.4.0-rc.1` (load-verified on the `0.4.0-rc.1` desktop profile)
+- **DeepSeek Harness** `^0.4.0-rc.1` (supports DSH 0.4.x; load-verified on the `0.4.0-rc.2` desktop profile)
 - **Node.js** >= 22 and **pnpm**
 - The full interface requires the DSH Web GUI; checkup report recognition requires an available multimodal model; deep analysis requires a model that supports tool calling
 - Models, voice, and agents services follow the current DSH configuration by default; no separate API key needs to be entered in the plugin
@@ -65,10 +65,10 @@ A **local-first plugin** for managing your own and your family's health inside [
 
 ```sh
 # 1) Install from a GitHub tag (recommended; the local profile is desktop)
-dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.5.2'
+dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.5.7'
 
 # Public repositories can also use the shorthand
-dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.5.2
+dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.5.7
 ```
 
 From a local directory:
@@ -78,7 +78,7 @@ pnpm install   # install plugin dependencies (including the bundled PDF renderin
 dsh plugin --profile desktop add <absolute path to this directory>
 ```
 
-Replace `desktop` with your actual profile name (such as `web`). You can also install from a local directory in the plugin management panel of the DSH Web UI, or [download a Release](https://github.com/freezeLUO/dsh-health-manager/releases/latest) and install its `dsh-plugin-health-manager-0.5.2.tgz`. To uninstall:
+Replace `desktop` with your actual profile name (such as `web`). You can also install from a local directory in the plugin management panel of the DSH Web UI, or [download a Release](https://github.com/freezeLUO/dsh-health-manager/releases/latest) and install its `dsh-plugin-health-manager-0.5.7.tgz`. To uninstall:
 
 ```sh
 dsh plugin --profile desktop remove dsh-plugin-health-manager
@@ -158,7 +158,7 @@ Quick results such as **Possible health concerns** and **Health advice** continu
 #### Read-only and safety boundaries
 
 - **Read-only tools**: The deep analysis Agent is given only 5 snapshot-bound read-only query tools (`deep_overview`, `deep_list_records`, `deep_get_record`, `deep_search_memory`, `deep_trends`) and 1 result-submission tool, `submit_deep_analysis`; `agentCtx.tools.restrict({ allow: [] })` removes inherited tools for writing to the store, files, Shell, Web, etc., and an extra tool guard allows only the 6 names above. Tools are bound server-side to the current member and cannot query other members.
-  - **Known beta limitation**: On the current DSH `0.4.0-rc.1`, if the profile has CUA enabled, the CUA provider still injects `cua_run_code` into the session tool schema (its child-scope registration is not affected by `tools.restrict`). This is a boundary that is not yet fully closed in the current beta; a later version plans to stop the injection entirely. Until then, do not treat it as strong isolation against untrusted input.
+- **Known beta limitation**: On the current DSH `0.4.0-rc.2`, if the profile has CUA enabled, the CUA provider still injects `cua_run_code` into the session tool schema (its child-scope registration is not affected by `tools.restrict`). This is a boundary that is not yet fully closed in the current beta; a later version plans to stop the injection entirely. Until then, do not treat it as strong isolation against untrusted input.
 - **Frozen evidence snapshot**: At the start of an analysis, a de-identified evidence snapshot is created (member name → "Member"); tools in that run read only from the snapshot, and the result uses the snapshot hash to determine whether it is outdated. Data added during the analysis does not cause citation drift.
 - **Enforced budget**: The DSH agent loop has no built-in step budget, so the plugin enforces limits through an `agent/pre-step` listener, tool counters, a wall-clock timer, and `agent.cancel()`. The default safety ceiling is **30 steps / 80 read-only tool calls / 30 minutes** (8,000 characters per tool output, 160,000 characters in total); a result that exceeds a limit is not saved as a valid conclusion. The prompt makes clear that these are guardrails, not targets; 3–8 steps are usually enough, and the model should not loop inefficiently just to use up the budget. Each model request defaults to `maxOutputTokens: 24000` and `reasoningEffort: low`, so a reasoning model's internal thinking does not exhaust the output budget before it can submit.
 - **Low-priority background pacing**: The first model step starts immediately after confirmation; subsequent steps pause for `stepPacingMs` (1.2 seconds) by default. If `ctx.agents.list()` shows other DSH Agents are running when the next step is about to start (foreground conversation, subagents, side sessions, etc.), deep analysis yields and waits until the foreground has been idle for `foregroundQuietMs` (1.5 seconds) before continuing; each step yields for at most `foregroundYieldMaxMs` (30 seconds) to avoid indefinite starvation. If the foreground stays busy, analysis still moves forward after waiting at most 30 seconds; when idle, there is no extra wait. During the wait, stop, cancel, and timeout are handled promptly in slices of about 200 ms, and waiting time counts toward the 30-minute wall clock. Setting `cooperateWithForeground: false` disables yielding, and `stepPacingMs: 0` disables the step pause. The frontend polls every 2 seconds while running (about every 6 seconds when the page is hidden); leaving the **Deep analysis** tab or switching members does not stop the background run.
@@ -242,12 +242,12 @@ An adapter only needs to convert a device or app export into the `observations` 
 
 ## Development and testing
 
-Pure JavaScript (ESM), with no build step: the host entry is `index.js` and the client module is `client.js`; host logic lives in `host/` (`store.js`, `indicators.js`, `longevity.js`, `llm.js`, `memory.js`, `inference.js` / `inference-rules.js`, `deep-*.js`, `memory-tools.js`, `tools.js`, `pdf-images.js`, `api.js`), UI code is bundled in `client.js`, and localized strings are in `locale/`. For local development, run `pnpm install` once to install dependencies (`@hyzyla/pdfium` provides the built-in PDF rendering engine); after changes, restart `dsh web` or let the plugin reload. After panel code is updated, refresh the Web page once to load the latest client code; host changes require restarting or reloading the plugin.
+Pure JavaScript (ESM), with no build step: the host entry is `index.js` and the client module is `client.js`; host logic lives in `host/` (`store.js`, `indicators.js`, `longevity.js`, `llm.js`, `memory.js`, `inference.js` / `inference-rules.js`, `deep-*.js`, `followups.js`, `health-insights.js`, `meals.js`, `visit-summary.js`, `memory-tools.js`, `tools.js`, `pdf-images.js`, `api.js`), UI code is bundled in `client.js`, and localized strings are in `locale/`. For local development, run `pnpm install` once to install dependencies (`@hyzyla/pdfium` provides the built-in PDF rendering engine); after changes, restart `dsh web` or let the plugin reload. After panel code is updated, refresh the Web page once to load the latest client code; host changes require restarting or reloading the plugin.
 
 Self-checks (no browser required, no real model calls):
 
 ```sh
-pnpm test                        # runs the 13 checks below in order (equivalent to node test/run-all.mjs)
+pnpm test                        # runs the 15 checks below in order (equivalent to node test/run-all.mjs)
 
 node test/activation-check.mjs   # Host: wait for webServer / tools on a cold start, then register the route and tools
 node test/selftest.mjs           # Host: indicator calculations, health JSON read/write, advice parsing
@@ -261,16 +261,23 @@ node test/deep-analysis-check.mjs # Host: deep analysis snapshot/validation/budg
 node test/deep-core-check.mjs    # Host: deep advice rules, snapshot hashing/de-identification, submission validation, deep storage
 node test/deep-tools-check.mjs   # Host: deep read-only tool pagination/budget/timeout/submission state machine
 node test/deep-ui-check.mjs      # Client + Host contract: render every deep analysis tab state with real validation results (stub React)
+node test/insights-followup-check.mjs # Host: checkup recognition quality and source evidence, indicator trends, follow-up to-dos, visit summary
+node test/meals-check.mjs        # Host: meal memory, nutrition estimates, per-meal advice, weekly review, and retention
 node test/integration-check.mjs  # Host: multi-member memory, inference, and tool registration integration flow (stub model)
 ```
 
-The latest local self-check (2026-12-27): all 13 checks above passed with exit code `0`. For end-to-end verification records on a real DSH instance with real models, see **[docs/verification.md](docs/verification.md)**; before contributing, please read **[CONTRIBUTING.md](CONTRIBUTING.md)**.
+The latest local self-check (2026-12-30): all 15 checks above pass when run individually (on Windows, `pnpm test` may intermittently hit a temporary-file `EPERM`; rerun the failing check). For end-to-end verification records on a real DSH instance with real models, see **[docs/verification.md](docs/verification.md)**; before contributing, please read **[CONTRIBUTING.md](CONTRIBUTING.md)**.
 
 ## Versions and updates
 
 | Version | Date | Highlights |
 |---|---|---|
-| **v0.5.2** | 2026-12-27 | DSH 0.4 compatibility: `engines.dsh` updated to `^0.4.0-rc.1` |
+| **v0.5.7** | 2026-12-30 | Meal photo memory: photo-recognition drafts, editable confirmation, nutrition estimates and diet profile, per-meal advice and weekly review |
+| v0.5.6 | 2026-12-29 | Checkup recognition quality checks with source evidence, indicator trend comparison, follow-up to-dos, and visit summary export |
+| v0.5.5 | 2026-12-28 | DSH dark theme support: primary buttons, banners, dialogs, and focus states now use theme tokens |
+| v0.5.4 | 2026-12-28 | Fixed truncated JSON when re-evaluating risk hypotheses; clearer truncation errors |
+| v0.5.3 | 2026-12-28 | Security and robustness fixes: API error responses, report file path restriction, memory newline append and string validation |
+| v0.5.2 | 2026-12-27 | DSH 0.4 compatibility: `engines.dsh` updated to `^0.4.0-rc.1` |
 | v0.5.1 | 2026-12-27 | Fixed HTTP 405 and missing health tools after a cold start |
 | v0.5.0 | 2026-12-26 | Deep analysis budgets raised to 30 steps / 80 read-only queries / 30 minutes; low-priority background pacing with yielding to foreground work |
 | v0.4.1 | 2026-12-26 | Deep analysis (Agent mode): read-only side session, strict validation, and an evidence-visualization results page |
