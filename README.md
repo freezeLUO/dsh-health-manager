@@ -28,6 +28,7 @@
 | **多成员健康档案** | 每位成员独立文件夹与 `health.json`，保存基本资料、体检记录、日常指标（体重、腰围、血压、血糖、睡眠、运动等）和历次建议；按成员隔离，删除成员时级联清理。 |
 | **体检报告识别** | 拖入/选择 PDF、照片/截图（最多 6 张）或文本文件，也可直接粘贴报告文字；内置 PDFium 将 PDF 全部页面按 120 DPI 转成图片（超过 20 页自动分批并去重合并），图片压缩后交给多模态模型。识别结果先进入可编辑确认表，**确认后才写入** `health.json`。 |
 | **长期健康记忆** | 记录症状、用药、医生嘱托、检查、生活习惯与情绪；支持文字、文件拖放（PDF/图片/文本）、浏览器录音/音频转写（取决于 DSH 语音配置）。追加式 `events.jsonl` 保留原文与原始附件，可按时间线、关键词、分类、日期查看、编辑与删除。 |
+| **饮食照片记忆** | 上传餐食照片或手动补录，识别结果先进入可编辑草稿，确认后才写入饮食时间线；自动估算热量与营养，提供 7/30/90 天统计、单餐建议与周回顾，并结合饮食档案中的过敏原做本地筛查。 |
 | **可能的问题（实时推断）** | 新增记忆、日常或体检记录后，先由本地确定性规则筛查急症信号，再在后台结合长期记忆生成带证据的风险假设：可能的方向、紧急度、置信度、支持/反证证据、缺失信息、建议下一步与需要警惕的严重情况；支持反馈并影响后续状态。 |
 | **长寿管理建议** | 内置《长寿管理》框架的 12 个身体系统与三级监测体系；每次保存记录后推送一次系统评估、风险提示、饮食、健身与补充监测建议。指标目录覆盖常规体检项与 HOMA-IR、ApoB、Lp(a)、hs-CRP、PWV、握力、步速、MoCA、PHQ-9 等专项指标。 |
 | **深度分析（Agent 模式）** | 用户主动触发；在独立 DSH side 会话中由 Agent 多步只读检索记录与长期记忆，经严格校验后输出独立保存的风险假设与建议，并提供证据→结论关系图、证据时间线、12 系统矩阵与分析过程。详见[深度分析](#深度分析agent-模式)。 |
@@ -197,6 +198,26 @@ dsh plugin --profile desktop remove dsh-plugin-health-manager
 - 深度分析默认跟随当前默认模型；若所选模型不支持工具调用会给出错误提示，可在 `deepAnalysis.provider/model` 单独指定支持工具调用的模型。
 - 健康数据以本地文件形式保存（未额外加密），请自行保护系统账户、磁盘与备份，并避免在截图、Issue 或日志中暴露真实健康信息。安全与隐私问题请按 [SECURITY.md](SECURITY.md) 私下报告。
 
+### 备份与恢复
+
+在仓库目录中可以备份和恢复整个 `dataDir`（包含所有成员的 `health.json`、报告、长期记忆、饮食记录与深度分析）：
+
+```sh
+# 备份到 %USERPROFILE%\.dsh\health-manager-backups\<时间戳>-backup\（默认数据目录）
+pnpm backup
+
+# 指定自定义数据目录与备份目录
+pnpm backup -- --data-dir "D:\health-data" --out "E:\health-backups"
+
+# 从快照恢复；数据目录已存在时会先自动创建 pre-restore 备份
+pnpm restore -- "C:\Users\<你>\.dsh\health-manager-backups\<时间戳>-backup"
+
+# 非交互环境跳过确认
+pnpm restore -- "<快照目录>" --yes
+```
+
+也可以设置 `HEALTH_MANAGER_DATA_DIR` 与 `HEALTH_MANAGER_BACKUP_DIR` 环境变量。备份会跳过 `*.tmp` 与 `.hm-*` 临时文件；恢复前会校验备份清单与 `data/` 目录，校验失败不会改动当前数据。
+
 ## 聊天工具
 
 在 DSH 对话中可直接让 Agent 调用以下 16 个 `health_*` 工具（与 Web 界面共享同一数据目录，按成员隔离）：
@@ -245,7 +266,7 @@ dsh plugin --profile desktop remove dsh-plugin-health-manager
 自检（无需浏览器、不调用真实模型）：
 
 ```sh
-pnpm test                        # 依次运行以下 15 项检查（等价于 node test/run-all.mjs）
+pnpm test                        # 依次运行以下 17 项检查（等价于 node test/run-all.mjs）
 
 node test/activation-check.mjs   # Host：冷启动时等待 webServer / tools 就绪并注册路由与工具
 node test/selftest.mjs           # Host：指标计算、健康 JSON 读写、建议解析
@@ -261,10 +282,12 @@ node test/deep-tools-check.mjs   # Host：深度只读工具分页/预算/超时
 node test/deep-ui-check.mjs      # Client+Host 契约：真实校验结果渲染深度分析 tab 各状态（桩 React）
 node test/insights-followup-check.mjs # Host：体检识别质量与原文证据、指标趋势对比、复查待办、就医摘要
 node test/meals-check.mjs        # Host：饮食记忆、营养估算、单餐建议、周回顾与保留策略
+node test/regression-check.mjs   # Host：安全与健壮性回归（路径限制、HTTP 错误映射、记忆导入限制、急症否定规则）
+node test/backup-restore-check.mjs # Host/CLI：整个数据目录备份、快照校验、恢复与恢复前自动备份
 node test/integration-check.mjs  # Host：多成员记忆、推理与工具注册集成流程（桩模型）
 ```
 
-最近一次本地自检（2026-12-30）：以上 15 项检查单独运行均通过（Windows 下 `pnpm test` 偶发临时文件 `EPERM`，可重跑失败项）。真实 DSH + 真实模型环境下的联调记录见 **[docs/verification.md](docs/verification.md)**；参与贡献请先阅读 **[CONTRIBUTING.md](CONTRIBUTING.md)**。
+最近一次本地自检（2026-12-31）：以上 17 项检查通过（Windows 下 `pnpm test` 偶发临时文件 `EPERM`，可重跑失败项）。真实 DSH + 真实模型环境下的联调记录见 **[docs/verification.md](docs/verification.md)**；参与贡献请先阅读 **[CONTRIBUTING.md](CONTRIBUTING.md)**。
 
 ## 版本与更新
 

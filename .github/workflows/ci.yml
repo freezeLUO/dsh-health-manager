@@ -44,3 +44,13 @@ jobs:
 
       - name: Run all self-checks (no real model / browser)
         run: pnpm test
+
+      - name: Package smoke check
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm pack
+          TGZ=$(ls -t dsh-plugin-health-manager-*.tgz | head -n 1)
+          tar -tzf "$TGZ" | grep -qx 'package/host/meals.js'
+          tar -tzf "$TGZ" | grep -qx 'package/client.js'
+          tar -tzf "$TGZ" | grep -qx 'package/package.json'

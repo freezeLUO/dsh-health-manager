@@ -30,6 +30,7 @@ A **local-first plugin** for managing your own and your family's health inside [
 | **Multi-member health records** | Each member has a separate folder and `health.json` holding profile details, checkup records, daily metrics (weight, waist circumference, blood pressure, blood glucose, sleep, exercise, etc.), and past advice. Members are isolated from one another, and deleting a member cleans up their data in cascade. |
 | **Checkup report recognition** | Drag in or select PDFs, photos/screenshots (up to 6), or text files, or paste report text directly. The built-in PDFium renders every PDF page to an image at 120 DPI (documents longer than 20 pages are batched automatically, then deduplicated and merged); images are compressed and sent to the multimodal model. Recognition results first land in an editable confirmation table and are written to `health.json` **only after you confirm**. |
 | **Long-term health memory** | Records symptoms, medication, doctor's instructions, tests, lifestyle habits, and mood; supports text, file drag-and-drop (PDF/images/text), and in-browser recording or audio transcription (depending on the DSH voice configuration). The append-only `events.jsonl` keeps original text and original attachments, and entries can be browsed by timeline, keyword, category, or date, and edited or deleted. |
+| **Meal photo memory** | Upload food photos or add meals manually; recognition results first become an editable draft and are written to the meal timeline only after you confirm. Estimates calories and nutrients, offers 7/30/90-day summaries plus per-meal advice and weekly reviews, and runs local allergen screening against the diet profile. |
 | **Possible health concerns (real-time inference)** | After a new memory, daily record, or checkup record is added, local deterministic rules first screen for emergency signals, and then evidence-backed risk hypotheses are generated in the background from long-term memory: possible direction, urgency, confidence, supporting and counter-evidence, missing information, suggested next steps, and serious conditions to watch for. You can give feedback that affects later status. |
 | **Longevity Management advice** | Includes the 12 body systems and three-tier monitoring system of the Longevity Management framework. After each saved record, it pushes one assessment with system evaluation, risk alerts, diet, exercise, and additional monitoring advice. The indicator catalog covers routine checkup items as well as specialized indicators such as HOMA-IR, ApoB, Lp(a), hs-CRP, PWV, grip strength, gait speed, MoCA, and PHQ-9. |
 | **Deep analysis (Agent mode)** | Triggered by the user; in a separate DSH side session, the Agent performs multi-step read-only searches across records and long-term memory and, after strict validation, outputs independently stored risk hypotheses and advice, together with an evidence-to-conclusion graph, evidence timeline, 12-system matrix, and analysis process. See [Deep analysis](#deep-analysis-agent-mode). |
@@ -199,6 +200,26 @@ Each record in `health.json` contains the date, checkup/daily type, indicators (
 - Deep analysis follows the current default model by default; if the selected model does not support tool calling, an error message is shown. You can specify a model that supports tool calling separately via `deepAnalysis.provider/model`.
 - Health data is stored as local files (without additional encryption). Protect your system account, disks, and backups accordingly, and avoid exposing real health information in screenshots, Issues, or logs. Report security and privacy issues privately as described in [SECURITY.md](SECURITY.md).
 
+### Backup and restore
+
+In a checkout of this repository, two commands back up and restore the entire `dataDir` (all members' `health.json`, reports, long-term memory, meal records, and deep analysis):
+
+```sh
+# Back up to %USERPROFILE%\.dsh\health-manager-backups\<timestamp>-backup\ (default data directory)
+pnpm backup
+
+# Specify a custom data directory and backup directory
+pnpm backup -- --data-dir "D:\health-data" --out "E:\health-backups"
+
+# Restore from a snapshot; existing data is auto-backed up as "pre-restore" first
+pnpm restore -- "C:\Users\<you>\.dsh\health-manager-backups\<timestamp>-backup"
+
+# Skip the confirmation prompt in non-interactive environments
+pnpm restore -- "<snapshot-directory>" --yes
+```
+
+You can also set the `HEALTH_MANAGER_DATA_DIR` and `HEALTH_MANAGER_BACKUP_DIR` environment variables. Backups skip temporary files such as `*.tmp` and `.hm-*`; restore validates the manifest and `data/` directory before replacing anything, and a failed validation leaves the current data untouched.
+
 ## Chat tools
 
 In a DSH conversation you can directly ask the Agent to call the following 16 `health_*` tools (they share the same data directory as the Web UI and are isolated by member):
@@ -247,7 +268,7 @@ Pure JavaScript (ESM), with no build step: the host entry is `index.js` and the 
 Self-checks (no browser required, no real model calls):
 
 ```sh
-pnpm test                        # runs the 15 checks below in order (equivalent to node test/run-all.mjs)
+pnpm test                        # runs the 17 checks below in order (equivalent to node test/run-all.mjs)
 
 node test/activation-check.mjs   # Host: wait for webServer / tools on a cold start, then register the route and tools
 node test/selftest.mjs           # Host: indicator calculations, health JSON read/write, advice parsing
@@ -263,10 +284,12 @@ node test/deep-tools-check.mjs   # Host: deep read-only tool pagination/budget/t
 node test/deep-ui-check.mjs      # Client + Host contract: render every deep analysis tab state with real validation results (stub React)
 node test/insights-followup-check.mjs # Host: checkup recognition quality and source evidence, indicator trends, follow-up to-dos, visit summary
 node test/meals-check.mjs        # Host: meal memory, nutrition estimates, per-meal advice, weekly review, and retention
+node test/regression-check.mjs   # Host: security and robustness regressions (path confinement, HTTP error mapping, memory import limits, emergency negation rules)
+node test/backup-restore-check.mjs # Host/CLI: whole-dataDir backup snapshots, validation, restore, and automatic pre-restore backup
 node test/integration-check.mjs  # Host: multi-member memory, inference, and tool registration integration flow (stub model)
 ```
 
-The latest local self-check (2026-12-30): all 15 checks above pass when run individually (on Windows, `pnpm test` may intermittently hit a temporary-file `EPERM`; rerun the failing check). For end-to-end verification records on a real DSH instance with real models, see **[docs/verification.md](docs/verification.md)**; before contributing, please read **[CONTRIBUTING.md](CONTRIBUTING.md)**.
+The latest local self-check (2026-12-31): all 17 checks above pass (on Windows, `pnpm test` may intermittently hit a temporary-file `EPERM`; rerun the failing check). For end-to-end verification records on a real DSH instance with real models, see **[docs/verification.md](docs/verification.md)**; before contributing, please read **[CONTRIBUTING.md](CONTRIBUTING.md)**.
 
 ## Versions and updates
 
