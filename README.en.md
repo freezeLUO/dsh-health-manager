@@ -66,10 +66,10 @@ A **local-first plugin** for managing your own and your family's health inside [
 
 ```sh
 # 1) Install from a GitHub tag (recommended; the local profile is desktop)
-dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.5.7'
+dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.5.8'
 
 # Public repositories can also use the shorthand
-dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.5.7
+dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.5.8
 ```
 
 From a local directory:
@@ -79,7 +79,7 @@ pnpm install   # install plugin dependencies (including the bundled PDF renderin
 dsh plugin --profile desktop add <absolute path to this directory>
 ```
 
-Replace `desktop` with your actual profile name (such as `web`). You can also install from a local directory in the plugin management panel of the DSH Web UI, or [download a Release](https://github.com/freezeLUO/dsh-health-manager/releases/latest) and install its `dsh-plugin-health-manager-0.5.7.tgz`. To uninstall:
+Replace `desktop` with your actual profile name (such as `web`). You can also install from a local directory in the plugin management panel of the DSH Web UI, or [download a Release](https://github.com/freezeLUO/dsh-health-manager/releases/latest) and install its `dsh-plugin-health-manager-0.5.8.tgz`. To uninstall:
 
 ```sh
 dsh plugin --profile desktop remove dsh-plugin-health-manager
@@ -295,7 +295,8 @@ The latest local self-check (2026-12-31): all 17 checks above pass (on Windows, 
 
 | Version | Date | Highlights |
 |---|---|---|
-| **v0.5.7** | 2026-12-30 | Meal photo memory: photo-recognition drafts, editable confirmation, nutrition estimates and diet profile, per-meal advice and weekly review |
+| **v0.5.8** | 2026-12-31 | Full-dataDir backup/restore CLI, 17-check test suite, CI package smoke check, and tag-driven release automation |
+| v0.5.7 | 2026-12-30 | Meal photo memory: photo-recognition drafts, editable confirmation, nutrition estimates and diet profile, per-meal advice and weekly review |
 | v0.5.6 | 2026-12-29 | Checkup recognition quality checks with source evidence, indicator trend comparison, follow-up to-dos, and visit summary export |
 | v0.5.5 | 2026-12-28 | DSH dark theme support: primary buttons, banners, dialogs, and focus states now use theme tokens |
 | v0.5.4 | 2026-12-28 | Fixed truncated JSON when re-evaluating risk hypotheses; clearer truncation errors |

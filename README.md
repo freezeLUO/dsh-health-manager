@@ -64,10 +64,10 @@
 
 ```sh
 # 1）从 GitHub 标签安装（推荐；本机 profile 为 desktop）
-dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.5.7'
+dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.5.8'
 
 # 公开仓库也可使用简写
-dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.5.7
+dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.5.8
 ```
 
 从本地目录安装：
@@ -77,7 +77,7 @@ pnpm install   # 安装插件依赖（含内置 PDF 渲染引擎 @hyzyla/pdfium�
 dsh plugin --profile desktop add <本目录的绝对路径>
 ```
 
-把 `desktop` 换成实际 profile 名（如 `web`）。也可以在 DSH Web UI 的插件管理面板中安装本地目录，或[下载 Release](https://github.com/freezeLUO/dsh-health-manager/releases/latest) 中的 `dsh-plugin-health-manager-0.5.7.tgz` 后安装。卸载：
+把 `desktop` 换成实际 profile 名（如 `web`）。也可以在 DSH Web UI 的插件管理面板中安装本地目录，或[下载 Release](https://github.com/freezeLUO/dsh-health-manager/releases/latest) 中的 `dsh-plugin-health-manager-0.5.8.tgz` 后安装。卸载：
 
 ```sh
 dsh plugin --profile desktop remove dsh-plugin-health-manager
@@ -293,7 +293,8 @@ node test/integration-check.mjs  # Host：多成员记忆、推理与工具注�
 
 | 版本 | 日期 | 亮点 |
 |---|---|---|
-| **v0.5.7** | 2026-12-30 | 饮食照片记忆：照片识别草稿、可编辑确认、营养估算与饮食档案、单餐建议与周回顾 |
+| **v0.5.8** | 2026-12-31 | 整目录备份/恢复 CLI、17 项全量测试、CI 打包冒烟检查与 tag 自动发布 |
+| v0.5.7 | 2026-12-30 | 饮食照片记忆：照片识别草稿、可编辑确认、营养估算与饮食档案、单餐建议与周回顾 |
 | v0.5.6 | 2026-12-29 | 体检报告识别质量检查与原文证据、指标趋势对比、复查待办与就医摘要导出 |
 | v0.5.5 | 2026-12-28 | 适配 DSH 深色主题：主按钮、提示条、弹窗与焦点态改用主题变量 |
 | v0.5.4 | 2026-12-28 | 修复风险假设重新评估时的 JSON 截断问题，截断错误提示更明确 |

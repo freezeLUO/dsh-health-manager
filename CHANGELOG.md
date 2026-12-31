@@ -2,6 +2,13 @@
 
 本项目的显著变更记录在此。每个版本的完整发布说明、安装包与校验值见 [GitHub Releases](https://github.com/freezeLUO/dsh-health-manager/releases)；版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.5.8] – 2026-12-31
+
+- 整目录备份与恢复：新增 `pnpm backup` 与 `pnpm restore` 命令（`scripts/backup.mjs`、`scripts/restore.mjs`、`scripts/backup-lib.mjs`），备份整个 `dataDir`（成员 `health.json`、报告、长期记忆、饮食记录与照片等）为带清单的快照；支持自定义数据目录与备份目录（`--data-dir` / `--out`、`HEALTH_MANAGER_DATA_DIR` / `HEALTH_MANAGER_BACKUP_DIR`），恢复前校验快照并自动创建 `pre-restore` 备份，校验或恢复失败不改动现有数据。
+- 回归测试全量接入：`test/run-all.mjs` 新增 `regression-check.mjs` 与 `backup-restore-check.mjs`，全量检查由 15 项增至 17 项；新增备份/恢复 CLI、快照校验与路径保护的回归测试。
+- CI 与发布自动化：CI 增加 `npm pack` 冒烟检查；新增 `release.yml`，推送 `v*` tag 后自动运行测试、打包并创建/更新 GitHub Release 与安装包附件。
+- 文档与包信息：README 中英文新增饮食照片记忆功能说明与备份/恢复用法，更新安装示例至 v0.5.8；`package.json` 补充饮食/备份相关关键词与命令。
+
 ## [0.5.7] – 2026-12-30
 
 - 饮食照片记忆：新增「饮食记忆」Tab，支持上传餐食照片（JPG/PNG/WebP，单张不超过 8MB）→ 识别为可编辑草稿 → 用户确认后才保存到时间线；也支持手动补录、编辑（标记为人工修正）与删除。每位成员独立保存 `meals/meals.json`、照片与一天有效的识别草稿，照片识别不会直接写入历史。
