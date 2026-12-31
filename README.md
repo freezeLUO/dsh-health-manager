@@ -64,10 +64,10 @@
 
 ```sh
 # 1）从 GitHub 标签安装（推荐；本机 profile 为 desktop）
-dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.6.0'
+dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.6.1'
 
 # 公开仓库也可使用简写
-dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.6.0
+dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.6.1
 ```
 
 从本地目录安装：
@@ -77,7 +77,7 @@ pnpm install   # 安装插件依赖（含内置 PDF 渲染引擎 @hyzyla/pdfium�
 dsh plugin --profile desktop add <本目录的绝对路径>
 ```
 
-把 `desktop` 换成实际 profile 名（如 `web`）。也可以在 DSH Web UI 的插件管理面板中安装本地目录，或[下载 Release](https://github.com/freezeLUO/dsh-health-manager/releases/latest) 中的 `dsh-plugin-health-manager-0.6.0.tgz` 后安装。卸载：
+把 `desktop` 换成实际 profile 名（如 `web`）。也可以在 DSH Web UI 的插件管理面板中安装本地目录，或[下载 Release](https://github.com/freezeLUO/dsh-health-manager/releases/latest) 中的 `dsh-plugin-health-manager-0.6.1.tgz` 后安装。卸载：
 
 ```sh
 dsh plugin --profile desktop remove dsh-plugin-health-manager
@@ -288,13 +288,14 @@ node test/backup-restore-check.mjs # Host/CLI：整个数据目录备份、快�
 node test/integration-check.mjs  # Host：多成员记忆、推理与工具注册集成流程（桩模型）
 ```
 
-最近一次本地自检（2026-12-31）：以上 17 项检查通过（Windows 下 `pnpm test` 偶发临时文件 `EPERM`，可重跑失败项）。真实 DSH + 真实模型环境下的联调记录见 **[docs/verification.md](docs/verification.md)**；参与贡献请先阅读 **[CONTRIBUTING.md](CONTRIBUTING.md)**。
+最近一次本地自检（2026-12-31）：以上 19 项检查通过（Windows 下 `pnpm test` 偶发临时文件 `EPERM`，可重跑失败项）。真实 DSH + 真实模型环境下的联调记录见 **[docs/verification.md](docs/verification.md)**；参与贡献请先阅读 **[CONTRIBUTING.md](CONTRIBUTING.md)**。
 
 ## 版本与更新
 
 | 版本 | 日期 | 亮点 |
 |---|---|---|
-| **v0.6.0** | 2026-12-31 | 「可能的问题」重做为「健康线索」：隐匿问题纵向推断、两阶段证据复核、观察池、稳定 key 与驳回/恢复、紧凑卡片、深度分析统一线索库 |
+| **v0.6.1** | 2026-12-31 | 健康建议与饮食建议改为优先展示重点、详细内容折叠展开，提升可读性与无障碍体验 |
+| v0.6.0 | 2026-12-31 | 「可能的问题」重做为「健康线索」：隐匿问题纵向推断、两阶段证据复核、观察池、稳定 key 与驳回/恢复、紧凑卡片、深度分析统一线索库 |
 | v0.5.8 | 2026-12-31 | 整目录备份/恢复 CLI、17 项全量测试、CI 打包冒烟检查与 tag 自动发布 |
 | v0.5.7 | 2026-12-30 | 饮食照片记忆：照片识别草稿、可编辑确认、营养估算与饮食档案、单餐建议与周回顾 |
 | v0.5.6 | 2026-12-29 | 体检报告识别质量检查与原文证据、指标趋势对比、复查待办与就医摘要导出 |

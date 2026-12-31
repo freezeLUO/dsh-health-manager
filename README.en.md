@@ -66,10 +66,10 @@ A **local-first plugin** for managing your own and your family's health inside [
 
 ```sh
 # 1) Install from a GitHub tag (recommended; the local profile is desktop)
-dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.6.0'
+dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.6.1'
 
 # Public repositories can also use the shorthand
-dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.6.0
+dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.6.1
 ```
 
 From a local directory:
@@ -79,7 +79,7 @@ pnpm install   # install plugin dependencies (including the bundled PDF renderin
 dsh plugin --profile desktop add <absolute path to this directory>
 ```
 
-Replace `desktop` with your actual profile name (such as `web`). You can also install from a local directory in the plugin management panel of the DSH Web UI, or [download a Release](https://github.com/freezeLUO/dsh-health-manager/releases/latest) and install its `dsh-plugin-health-manager-0.6.0.tgz`. To uninstall:
+Replace `desktop` with your actual profile name (such as `web`). You can also install from a local directory in the plugin management panel of the DSH Web UI, or [download a Release](https://github.com/freezeLUO/dsh-health-manager/releases/latest) and install its `dsh-plugin-health-manager-0.6.1.tgz`. To uninstall:
 
 ```sh
 dsh plugin --profile desktop remove dsh-plugin-health-manager
@@ -290,13 +290,14 @@ node test/backup-restore-check.mjs # Host/CLI: whole-dataDir backup snapshots, v
 node test/integration-check.mjs  # Host: multi-member memory, inference, and tool registration integration flow (stub model)
 ```
 
-The latest local self-check (2026-12-31): all 17 checks above pass (on Windows, `pnpm test` may intermittently hit a temporary-file `EPERM`; rerun the failing check). For end-to-end verification records on a real DSH instance with real models, see **[docs/verification.md](docs/verification.md)**; before contributing, please read **[CONTRIBUTING.md](CONTRIBUTING.md)**.
+The latest local self-check (2026-12-31): all 19 checks above pass (on Windows, `pnpm test` may intermittently hit a temporary-file `EPERM`; rerun the failing check). For end-to-end verification records on a real DSH instance with real models, see **[docs/verification.md](docs/verification.md)**; before contributing, please read **[CONTRIBUTING.md](CONTRIBUTING.md)**.
 
 ## Versions and updates
 
 | Version | Date | Highlights |
 |---|---|---|
-| **v0.6.0** | 2026-12-31 | Redesigned "Possible health concerns" into "Health clues": longitudinal hidden-clue inference, two-stage evidence verification, watching pool, stable keys and dismiss/restore, compact cards, and one shared clue pool for deep analysis |
+| **v0.6.1** | 2026-12-31 | Health and meal advice now shows priorities first with expandable details for better readability and accessibility |
+| v0.6.0 | 2026-12-31 | Redesigned "Possible health concerns" into "Health clues": longitudinal hidden-clue inference, two-stage evidence verification, watching pool, stable keys and dismiss/restore, compact cards, and one shared clue pool for deep analysis |
 | v0.5.8 | 2026-12-31 | Full-dataDir backup/restore CLI, 17-check test suite, CI package smoke check, and tag-driven release automation |
 | v0.5.7 | 2026-12-30 | Meal photo memory: photo-recognition drafts, editable confirmation, nutrition estimates and diet profile, per-meal advice and weekly review |
 | v0.5.6 | 2026-12-29 | Checkup recognition quality checks with source evidence, indicator trend comparison, follow-up to-dos, and visit summary export |
