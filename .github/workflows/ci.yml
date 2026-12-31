@@ -51,6 +51,8 @@ jobs:
           set -euo pipefail
           npm pack
           TGZ=$(ls -t dsh-plugin-health-manager-*.tgz | head -n 1)
-          tar -tzf "$TGZ" | grep -qx 'package/host/meals.js'
-          tar -tzf "$TGZ" | grep -qx 'package/client.js'
-          tar -tzf "$TGZ" | grep -qx 'package/package.json'
+          LISTING="${RUNNER_TEMP:-/tmp}/health-manager-package-files.txt"
+          tar -tzf "$TGZ" > "$LISTING"
+          grep -qx 'package/host/meals.js' "$LISTING"
+          grep -qx 'package/client.js' "$LISTING"
+          grep -qx 'package/package.json' "$LISTING"
