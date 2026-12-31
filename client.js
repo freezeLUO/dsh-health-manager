@@ -1003,44 +1003,145 @@ window.__ModuleLoader__.load({
           coords.map(([x, y], index) => h('circle', { key: String(index), cx: x, cy: y, r: index === coords.length - 1 ? 2.6 : 1.6, fill: index === coords.length - 1 ? C.brand : C.idle }))))
     }
 
+    function adviceLevelRank(level) {
+      return level === 'high' ? 0 : level === 'medium' ? 1 : level === 'low' ? 2 : 3
+    }
+
+    function advicePreview(text, max) {
+      const value = String(text === undefined || text === null ? '' : text).replace(/\s+/g, ' ').trim()
+      const limit = max || 120
+      return value.length > limit ? value.slice(0, limit).replace(/\s+$/, '') + '…' : value
+    }
+
+    function ExpandableText(props) {
+      const [expanded, setExpanded] = useState(false)
+      const text = String(props.text === undefined || props.text === null ? '' : props.text).trim()
+      if (!text) return null
+      const limit = Number(props.limit) > 0 ? Number(props.limit) : 160
+      const long = text.length > limit
+      const shown = expanded || !long ? text : text.slice(0, limit).replace(/\s+$/, '') + '…'
+      return h('div', null,
+        h('div', { style: Object.assign({ fontSize: 13, lineHeight: 1.65, whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: C.text }, props.style || {}) }, shown),
+        long ? h('div', { style: { marginTop: 4 } },
+          h(Button, { small: true, onClick: () => setExpanded((value) => !value), 'aria-expanded': expanded ? 'true' : 'false', 'aria-label': expanded ? '收起摘要' : '展开摘要' }, expanded ? '收起摘要' : '展开摘要')) : null)
+    }
+
+    function AdviceDisclosure(props) {
+      const [open, setOpen] = useState(props.defaultOpen === true)
+      return h('div', { style: { marginTop: props.first ? 0 : 10 } },
+        h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' } },
+          h('div', { style: { fontSize: 12, fontWeight: 600, color: C.sub } },
+            props.count !== undefined && props.count !== null ? `${props.title}（${props.count}）` : props.title),
+          h(Button, {
+            small: true, onClick: () => setOpen((value) => !value),
+            'aria-expanded': open ? 'true' : 'false', 'aria-controls': props.id,
+            'aria-label': (open ? '收起' : '展开') + String(props.title || '详情'),
+          }, open ? '收起' : '展开查看')),
+        open ? h('div', { id: props.id, style: { marginTop: 6, paddingTop: 6, borderTop: `1px dashed ${C.border}` } }, props.children) : null)
+    }
+
     function AdviceCard(props) {
       const advice = props.advice
       if (!advice) return h('div', { style: S.empty }, props.emptyText || '暂无健康建议')
+      const systems = asArray(advice.systems).filter((item) => item && typeof item === 'object')
+      const risks = asArray(advice.risks).filter((item) => item && typeof item === 'object')
+      const diet = asArray(advice.diet).filter((item) => item && typeof item === 'object')
+      const fitness = asArray(advice.fitness).filter((item) => item && typeof item === 'object')
+      const monitoring = asArray(advice.monitoring).filter((item) => item && typeof item === 'object')
+      const trend = asArray(advice.trend).map(itemText).filter(Boolean)
+      const priorities = []
+      risks.slice().sort((left, right) => adviceLevelRank(left.level) - adviceLevelRank(right.level)).forEach((risk) => {
+        if (priorities.length >= 3) return
+        priorities.push({ kind: '风险', tone: levelTone(risk.level), title: itemText(risk.title) || '风险提示', detail: itemText(risk.detail) })
+      })
+      if (priorities.length < 3) {
+        systems.forEach((system) => {
+          if (priorities.length >= 3 || system.status !== '关注') return
+          priorities.push({ kind: '系统', tone: 'warn', title: itemText(system.system) || '需要关注的系统', detail: itemText(system.finding || system.advice) })
+        })
+      }
+      if (priorities.length < 3) {
+        diet.forEach((item) => {
+          if (priorities.length >= 3) return
+          priorities.push({ kind: '饮食', tone: 'brand', title: itemText(item.title) || '饮食建议', detail: itemText(item.detail) })
+        })
+      }
+      const idBase = 'hm-advice-' + String(advice.id || advice.recordId || advice.recordDate || 'current').replace(/[^a-zA-Z0-9_-]/g, '') + '-'
+      const itemRows = (list, render) => list.map((item, index) => h('div', { key: String(index), style: S.listItem }, render(item, index)))
       return h('div', null,
         h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 } },
           h(Chip, { tone: levelTone(advice.overallRiskLevel) }, `总体风险 ${levelText(advice.overallRiskLevel)}`),
           advice.recordDate ? h('span', { style: S.muted }, `基于 ${advice.recordDate} 的记录`) : null,
           advice.model ? h('span', { style: S.muted }, advice.model) : null,
           props.onRegenerate ? h(Button, { small: true, style: { marginLeft: 'auto' }, onClick: props.onRegenerate, disabled: props.busy }, props.busy ? '生成中…' : '重新生成') : null),
-        advice.summary ? h('div', { style: { fontSize: 13, margin: '6px 0 2px' } }, advice.summary) : null,
-        (advice.systems || []).length > 0 ? h('div', null,
-          h('div', { style: S.adviceSectionTitle }, '长寿系统评估'),
-          h('div', null, advice.systems.map((system, index) => h('div', { key: String(index), style: S.listItem },
-            h('span', { style: S.dot(system.status === '关注' ? C.warn : system.status === '正常' ? C.ok : C.idle) }),
-            h('div', null,
-              h('div', null, h('strong', null, system.system), ' ', h(Chip, { tone: system.status === '关注' ? 'warn' : system.status === '正常' ? 'ok' : 'idle' }, system.status)),
-              system.finding ? h('div', { style: { color: C.sub, fontSize: 12 } }, system.finding) : null,
-              system.advice ? h('div', { style: { fontSize: 12 } }, `建议：${system.advice}`) : null))))) : null,
-        (advice.risks || []).length > 0 ? h('div', null,
-          h('div', { style: S.adviceSectionTitle }, '健康风险提示'),
-          h('div', null, advice.risks.map((risk, index) => h('div', { key: String(index), style: S.listItem },
-            h('span', { style: S.dot(risk.level === 'high' ? C.err : risk.level === 'medium' ? C.warn : C.ok) }),
-            h('div', null,
-              h('div', null, h('strong', null, risk.title), ' ', h(Chip, { tone: levelTone(risk.level) }, levelText(risk.level)), risk.system ? h('span', { style: S.muted }, ` · ${risk.system}`) : null),
-              h('div', { style: { color: C.sub, fontSize: 12 } }, risk.detail)))))) : null,
-        (advice.diet || []).length > 0 ? h('div', null,
-          h('div', { style: S.adviceSectionTitle }, '饮食建议'),
-          advice.diet.map((item, index) => h('div', { key: String(index), style: { fontSize: 12, marginBottom: 4 } }, h('strong', null, item.title), '：', item.detail))) : null,
-        (advice.fitness || []).length > 0 ? h('div', null,
-          h('div', { style: S.adviceSectionTitle }, '健身建议'),
-          advice.fitness.map((item, index) => h('div', { key: String(index), style: { fontSize: 12, marginBottom: 4 } }, h('strong', null, item.title), '：', item.detail))) : null,
-        (advice.monitoring || []).length > 0 ? h('div', null,
-          h('div', { style: S.adviceSectionTitle }, '建议补充的监测'),
-          advice.monitoring.map((item, index) => h('div', { key: String(index), style: { fontSize: 12, marginBottom: 4 } }, h('strong', null, item.title), '：', item.detail))) : null,
-        (advice.trend || []).length > 0 ? h('div', null,
-          h('div', { style: S.adviceSectionTitle }, '趋势解读'),
-          advice.trend.map((item, index) => h('div', { key: String(index), style: { fontSize: 12, marginBottom: 3 } }, `· ${item}`))) : null,
+        advice.summary ? h('div', { style: { margin: '6px 0 2px' } },
+          h('div', { style: { fontSize: 11, fontWeight: 600, color: C.sub, marginBottom: 2 } }, '重点摘要'),
+          h(ExpandableText, { text: advice.summary, limit: 160 })) : null,
+        priorities.length > 0 ? h('div', { style: { marginTop: 8, padding: '8px 10px', borderRadius: 8, background: C.layer2 } },
+          h('div', { style: { fontSize: 12, fontWeight: 600, color: C.text, marginBottom: 4 } }, '优先关注'),
+          priorities.map((item, index) => h('div', { key: String(index), style: { display: 'flex', alignItems: 'flex-start', gap: 6, padding: '4px 0', borderTop: index > 0 ? `1px solid ${C.border}` : 'none' } },
+            h(Chip, { tone: item.tone }, item.kind),
+            h('div', { style: { flex: 1, minWidth: 0 } },
+              h('div', { style: { fontSize: 12, fontWeight: 600, wordBreak: 'break-word' } }, item.title),
+              item.detail ? h('div', { style: { color: C.sub, fontSize: 12, wordBreak: 'break-word', lineHeight: 1.55 } }, advicePreview(item.detail, 90)) : null)))) : null,
+        h('div', { style: { marginTop: 8 } },
+          systems.length > 0 ? h(AdviceDisclosure, { id: idBase + 'systems', title: '长寿系统评估', count: systems.length },
+            itemRows(systems, (system) => h(React.Fragment, null,
+              h('span', { style: S.dot(system.status === '关注' ? C.warn : system.status === '正常' ? C.ok : C.idle) }),
+              h('div', null,
+                h('div', null, h('strong', null, system.system), ' ', h(Chip, { tone: system.status === '关注' ? 'warn' : system.status === '正常' ? 'ok' : 'idle' }, system.status)),
+                system.finding ? h('div', { style: { color: C.sub, fontSize: 12 } }, system.finding) : null,
+                system.advice ? h('div', { style: { fontSize: 12 } }, `建议：${system.advice}`) : null)))) : null,
+          risks.length > 0 ? h(AdviceDisclosure, { id: idBase + 'risks', title: '健康风险提示', count: risks.length },
+            itemRows(risks, (risk) => h(React.Fragment, null,
+              h('span', { style: S.dot(risk.level === 'high' ? C.err : risk.level === 'medium' ? C.warn : C.ok) }),
+              h('div', null,
+                h('div', null, h('strong', null, risk.title), ' ', h(Chip, { tone: levelTone(risk.level) }, levelText(risk.level)), risk.system ? h('span', { style: S.muted }, ` · ${risk.system}`) : null),
+                h('div', { style: { color: C.sub, fontSize: 12 } }, risk.detail))))) : null,
+          diet.length > 0 ? h(AdviceDisclosure, { id: idBase + 'diet', title: '饮食建议', count: diet.length },
+            diet.map((item, index) => h('div', { key: String(index), style: { fontSize: 12, marginBottom: 4, wordBreak: 'break-word' } }, h('strong', null, itemText(item.title)), '：', itemText(item.detail)))) : null,
+          fitness.length > 0 ? h(AdviceDisclosure, { id: idBase + 'fitness', title: '健身建议', count: fitness.length },
+            fitness.map((item, index) => h('div', { key: String(index), style: { fontSize: 12, marginBottom: 4, wordBreak: 'break-word' } }, h('strong', null, itemText(item.title)), '：', itemText(item.detail)))) : null,
+          monitoring.length > 0 ? h(AdviceDisclosure, { id: idBase + 'monitoring', title: '建议补充的监测', count: monitoring.length },
+            monitoring.map((item, index) => h('div', { key: String(index), style: { fontSize: 12, marginBottom: 4, wordBreak: 'break-word' } }, h('strong', null, itemText(item.title)), '：', itemText(item.detail)))) : null,
+          trend.length > 0 ? h(AdviceDisclosure, { id: idBase + 'trend', title: '趋势解读', count: trend.length },
+            trend.map((item, index) => h('div', { key: String(index), style: { fontSize: 12, marginBottom: 3, wordBreak: 'break-word' } }, `· ${item}`))) : null),
         h('div', { style: { marginTop: 10, color: C.sub, fontSize: 11 } }, '以上建议基于长寿管理框架自动生成，仅供健康管理参考，不能替代医生诊断。'))
+    }
+
+    function MealAdviceCard(props) {
+      const advice = props.advice
+      if (!advice) return null
+      const positives = asArray(advice.positives).map(itemText).filter(Boolean)
+      const cautions = asArray(advice.cautions).map(itemText).filter(Boolean)
+      const suggestions = asArray(advice.suggestions).map(itemText).filter(Boolean)
+      const basis = asArray(advice.basis).map(itemText).filter(Boolean)
+      const keyPoints = []
+      cautions.slice(0, 2).forEach((text) => keyPoints.push({ label: '需要注意', tone: 'warn', text }))
+      suggestions.slice(0, 2).forEach((text) => { if (keyPoints.length < 4) keyPoints.push({ label: '可以调整', tone: 'brand', text }) })
+      if (keyPoints.length === 0) positives.slice(0, 2).forEach((text) => keyPoints.push({ label: '做得不错', tone: 'ok', text }))
+      const details = [
+        { title: '做得好的方面', items: positives },
+        { title: '需要注意', items: cautions },
+        { title: '可以这样调整', items: suggestions },
+        { title: '依据', items: basis },
+      ].filter((group) => group.items.length > 0)
+      const detailId = 'hm-meal-advice-' + String(props.idPrefix || advice.id || 'meal').replace(/[^a-zA-Z0-9_-]/g, '') + '-detail'
+      return h('div', { style: { marginTop: 8, padding: '10px 12px', borderRadius: 8, background: C.layer2 } },
+        advice.summary ? h(ExpandableText, { text: advice.summary, limit: 140, style: { fontWeight: 600 } }) : null,
+        keyPoints.length > 0 ? h('div', { style: { marginTop: 6 } },
+          h('div', { style: { fontSize: 11, fontWeight: 600, color: C.sub, marginBottom: 3 } }, '优先关注'),
+          keyPoints.map((point, index) => h('div', { key: String(index), style: { display: 'flex', alignItems: 'flex-start', gap: 6, marginBottom: 4 } },
+            h(Chip, { tone: point.tone }, point.label),
+            h('div', { style: { flex: 1, minWidth: 0, fontSize: 12, lineHeight: 1.6, wordBreak: 'break-word' } }, advicePreview(point.text, 100))))) : null,
+        details.length > 0 ? h(AdviceDisclosure, {
+          id: detailId, title: props.detailTitle || '完整建议',
+          count: details.reduce((total, group) => total + group.items.length, 0),
+        },
+          details.map((group) => h('div', { key: group.title, style: { marginBottom: 6 } },
+            h('div', { style: S.adviceSectionTitle }, group.title),
+            h('ul', { style: { margin: 0, paddingLeft: 18 } }, group.items.map((entry, index) => h('li', { key: String(index), style: { marginBottom: 3 } }, entry)))))) : null,
+        advice.disclaimer ? h('div', { style: Object.assign({}, S.muted, { marginTop: 6 }) }, advice.disclaimer) : null)
     }
 
     function PersonForm(props) {
@@ -5758,19 +5859,7 @@ window.__ModuleLoader__.load({
         } catch (failure) { fail(failure) } finally { setBusy('') }
       }
 
-      const renderAdvice = (advice) => {
-        if (!advice) return null
-        const section = (title, list) => Array.isArray(list) && list.length > 0
-          ? h('div', null, h('div', { style: S.adviceSectionTitle }, title), h('ul', { style: { margin: '0', paddingLeft: 18 } }, list.map((entry, index) => h('li', { key: index, style: { marginBottom: 3 } }, entry))))
-          : null
-        return h('div', { style: { marginTop: 8, padding: '10px 12px', borderRadius: 8, background: C.layer2 } },
-          h('div', { style: { fontWeight: 600, marginBottom: 4 } }, advice.summary || '单餐建议'),
-          section('做得好的方面', advice.positives),
-          section('需要注意', advice.cautions),
-          section('可以这样调整', advice.suggestions),
-          section('依据', advice.basis),
-          advice.disclaimer ? h('div', { style: Object.assign({}, S.muted, { marginTop: 6 }) }, advice.disclaimer) : null)
-      }
+      const renderAdvice = (advice, idPrefix) => h(MealAdviceCard, { advice, idPrefix })
 
       const inputRow = (label, value, onChange, type) => h(Field, { label }, h(TextInput, { type: type || 'text', value: value === undefined || value === null ? '' : value, onChange: (next) => onChange(type === 'number' ? (next === '' ? 0 : Number(next)) : next) }))
       const draftItemRow = (item, index) => h('div', { key: index, style: Object.assign({}, S.listItem, { padding: '8px 0' }) },
@@ -5834,7 +5923,7 @@ window.__ModuleLoader__.load({
             h('div', { style: Object.assign({}, S.muted, { marginTop: 4 }) }, '蛋白质 ' + round(item.totals?.protein) + ' g · 碳水 ' + round(item.totals?.carbs) + ' g · 脂肪 ' + round(item.totals?.fat) + ' g · 钠 ' + Math.round(item.totals?.sodium || 0) + ' mg'),
             item.note ? h('div', { style: Object.assign({}, S.muted, { marginTop: 4 }) }, '备注：' + item.note) : null,
             item.photoExpired ? h('div', { style: Object.assign({}, S.muted, { marginTop: 4 }) }, '照片已按保存周期删除，营养估算仍保留。') : null)),
-        renderAdvice(item.advice))
+        renderAdvice(item.advice, 'meal-' + item.id))
 
       if (loading && !data) return h('div', { style: S.empty }, '正在加载饮食记忆…')
       return h('div', null,
@@ -5888,7 +5977,7 @@ window.__ModuleLoader__.load({
             h(Button, { small: true, disabled: busy === 'weekly', onClick: weeklyReview }, busy === 'weekly' ? '生成中…' : '生成本周饮食回顾')),
           data.weekly.slice().reverse().slice(0, 8).map((week) => h('div', { key: week.weekStart, style: Object.assign({}, S.listItem, { flexDirection: 'column', gap: 4 }) },
             h('div', { style: S.row }, h('strong', null, week.weekStart + ' 起一周'), h('span', { style: S.muted }, (week.mealCount || 0) + ' 餐 · 日均约 ' + Math.round(week.avgKcalPerDay || 0) + ' kcal' + (week.highSodiumCount ? ' · 高钠餐 ' + week.highSodiumCount : '') + (week.highSugarCount ? ' · 高糖餐 ' + week.highSugarCount : ''))),
-            week.review ? renderAdvice(Object.assign({}, week.review, { disclaimer: week.review.disclaimer || '周回顾为生活方式参考，不能替代医生或注册营养师建议。' })) : h('div', { style: S.muted }, '本周回顾尚未生成。')))) : null,
+            week.review ? renderAdvice(Object.assign({}, week.review, { disclaimer: week.review.disclaimer || '周回顾为生活方式参考，不能替代医生或注册营养师建议。' }), 'week-' + week.weekStart) : h('div', { style: S.muted }, '本周回顾尚未生成。')))) : null,
         h('div', { style: S.card },
           h('div', { style: S.cardHead },
             h('div', { style: S.cardTitle }, '饮食时间线（' + (data?.meals?.length || 0) + '）'),

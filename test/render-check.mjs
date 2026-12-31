@@ -102,7 +102,7 @@ let definition
 globalThis.window = { __ModuleLoader__: { load: (value) => { definition = value } } }
 const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8').replace(
   "    return {\n      inject: ['slots'],",
-  "    return {\n      __test: { HealthPanel, OverviewTab, HistoryTab, AdviceTab, PersonForm, DailyForm, ReportDialog, DraftDialog, AdviceCard, MemberList, PanelIcon, TrendChart, Modal, MemoryTab, HypothesesTab, MemoryEventCard, MemoryEditDialog, AlertsBanner, HypothesisCard, EvidenceItems, DeepAnalysisTab, deriveClues, normalizeClue, normalizeDecisions, cluePriorityInfo, clueDecisionLabel, validateReportFiles, reportFileKind, formatFileSize, dragHasFiles, installReportDropHandlers, memoryFileUrl, memoryCategoryLabel, sourceKindLabel, isAudioFile, memoryFileMime, formatClock, formatStamp, resampleToMono16k, encodeWav16kMono, uploadMemoryBlob, Button, C, S, DEEP_CSS },\n      inject: ['slots'],",
+  "    return {\n      __test: { HealthPanel, OverviewTab, HistoryTab, AdviceTab, PersonForm, DailyForm, ReportDialog, DraftDialog, AdviceCard, MealsTab, MealAdviceCard, AdviceDisclosure, ExpandableText, MemberList, PanelIcon, TrendChart, Modal, MemoryTab, HypothesesTab, MemoryEventCard, MemoryEditDialog, AlertsBanner, HypothesisCard, EvidenceItems, DeepAnalysisTab, deriveClues, normalizeClue, normalizeDecisions, cluePriorityInfo, clueDecisionLabel, validateReportFiles, reportFileKind, formatFileSize, dragHasFiles, installReportDropHandlers, memoryFileUrl, memoryCategoryLabel, sourceKindLabel, isAudioFile, memoryFileMime, formatClock, formatStamp, resampleToMono16k, encodeWav16kMono, uploadMemoryBlob, Button, C, S, DEEP_CSS },\n      inject: ['slots'],",
 )
 new Function(source)()
 const exported = definition.factory((name) => {
@@ -807,6 +807,74 @@ console.log('quick note drag isolation')
   const textDrop = makeDrag(['text/plain'])
   onDrop(textDrop)
   check('text drags keep native behaviour', !textOver.prevented && !textOver.stopped && !textDrop.prevented && !textDrop.stopped)
+}
+
+console.log('advice cards prioritize key information and collapse details')
+{
+  const longSummary = '代谢与心血管需要关注，本次摘要用于验证先展示重点。' + '这是一段较长的健康建议摘要文字，用来确认默认只显示开头部分。'.repeat(6) + '摘要末尾不应在默认视图出现'
+  const longAdvice = Object.assign({}, advice, {
+    id: 'a_readability',
+    summary: longSummary,
+    systems: [{ system: '代谢失衡系统', status: '关注', finding: '空腹血糖 6.4 mmol/L', advice: '系统建议详情末尾' }],
+    risks: [
+      { level: 'high', system: '心血管', title: '血压偏高', detail: '风险详情末尾内容' },
+      { level: 'medium', system: '代谢失衡系统', title: '血糖偏高', detail: '第二风险详情' },
+      { level: 'low', system: '体重管理', title: '体重偏高', detail: '第三风险详情' },
+    ],
+    diet: [{ title: '少糖', detail: '饮食详情末尾内容' }],
+    fitness: [{ title: '有氧', detail: '运动详情末尾内容' }],
+    monitoring: [{ title: 'OGTT', detail: '监测详情末尾内容' }],
+    trend: ['趋势详情末尾内容'],
+  })
+  const collapsedAdviceText = collect(() => components.AdviceCard({ advice: longAdvice }))
+  check('health advice shows summary preview and top priorities first', collapsedAdviceText.includes('重点摘要') && collapsedAdviceText.includes('优先关注') && collapsedAdviceText.includes('代谢与心血管需要关注') && collapsedAdviceText.includes('血压偏高') && collapsedAdviceText.includes('风险详情末尾内容') && !collapsedAdviceText.includes('摘要末尾不应在默认视图出现') && collapsedAdviceText.includes('展开摘要'))
+  check('health advice keeps section headers but hides detailed content by default', collapsedAdviceText.includes('长寿系统评估（1）') && collapsedAdviceText.includes('健康风险提示（3）') && collapsedAdviceText.includes('饮食建议（1）') && collapsedAdviceText.includes('健身建议（1）') && collapsedAdviceText.includes('建议补充的监测（1）') && collapsedAdviceText.includes('趋势解读（1）') && !collapsedAdviceText.includes('系统建议详情末尾') && !collapsedAdviceText.includes('饮食详情末尾内容') && !collapsedAdviceText.includes('运动详情末尾内容') && !collapsedAdviceText.includes('监测详情末尾内容') && !collapsedAdviceText.includes('趋势详情末尾内容') && collapsedAdviceText.includes('展开查看'))
+  stateQueue = []
+  const collapsedButtons = findAll(components.AdviceCard({ advice: longAdvice }), (node) => node.type === 'button' && node.props['aria-expanded'] === 'false' && node.props['aria-controls'])
+  check('health advice disclosure buttons expose aria-expanded and aria-controls', collapsedButtons.length === 6 && collapsedButtons.every((button) => typeof button.props['aria-controls'] === 'string' && button.props['aria-controls'].startsWith('hm-advice-a_readability-')))
+  stateQueue = [true, false, true, true]
+  const expandedAdviceText = textOf(components.AdviceCard({ advice: longAdvice }))
+  check('expanded health advice reveals full summary and selected sections only', expandedAdviceText.includes('摘要末尾不应在默认视图出现') && expandedAdviceText.includes('收起摘要') && expandedAdviceText.includes('风险详情末尾内容') && expandedAdviceText.includes('饮食详情末尾内容') && expandedAdviceText.includes('收起') && !expandedAdviceText.includes('系统建议详情末尾') && !expandedAdviceText.includes('运动详情末尾内容'))
+
+  const longMealAdvice = {
+    summary: '这一餐总体均衡，但钠偏高。' + '较长的餐食总结内容。'.repeat(20) + '餐食摘要末尾',
+    positives: ['蔬菜充足', '优质蛋白来源清晰'],
+    cautions: ['钠含量偏高', '精制碳水偏多', '需要注意的第三个细节末尾'],
+    suggestions: ['下一餐少放盐', '可以把部分白米换成杂粮', '建议详情末尾'],
+    basis: ['依据详情末尾'],
+    disclaimer: '仅供饮食管理参考，不能替代医生或注册营养师建议。',
+  }
+  const collapsedMealText = collect(() => components.MealAdviceCard({ advice: longMealAdvice, idPrefix: 'meal-1' }))
+  check('meal advice shows summary and top cautions/suggestions first', collapsedMealText.includes('这一餐总体均衡') && collapsedMealText.includes('优先关注') && collapsedMealText.includes('钠含量偏高') && collapsedMealText.includes('下一餐少放盐') && collapsedMealText.includes('仅供饮食管理参考'))
+  check('meal advice hides long details behind an expand control and truncates previews', collapsedMealText.includes('展开查看') && collapsedMealText.includes('完整建议（9）') && !collapsedMealText.includes('餐食摘要末尾') && !collapsedMealText.includes('依据详情末尾') && !collapsedMealText.includes('需要注意的第三个细节末尾') && !collapsedMealText.includes('建议详情末尾') && collapsedMealText.includes('展开摘要'))
+  stateQueue = []
+  const mealButtons = findAll(components.MealAdviceCard({ advice: longMealAdvice, idPrefix: 'meal-1' }), (node) => node.type === 'button' && node.props['aria-controls'])
+  check('meal advice expand button wires aria-expanded and aria-controls', mealButtons.length === 1 && mealButtons[0].props['aria-expanded'] === 'false' && mealButtons[0].props['aria-controls'] === 'hm-meal-advice-meal-1-detail')
+  stateQueue = [true, true]
+  const expandedMealText = textOf(components.MealAdviceCard({ advice: longMealAdvice, idPrefix: 'meal-1' }))
+  check('expanded meal advice reveals full summary and all detail groups', expandedMealText.includes('餐食摘要末尾') && expandedMealText.includes('做得好的方面') && expandedMealText.includes('需要注意的第三个细节末尾') && expandedMealText.includes('建议详情末尾') && expandedMealText.includes('依据详情末尾') && expandedMealText.includes('收起摘要') && expandedMealText.includes('收起'))
+
+  const mealState = {
+    today: '2026-12-24',
+    retention: { detailDays: 90, photoDays: 30, weeklyWeeks: 12 },
+    profile: { allergies: [], restrictions: [], goals: [], conditions: [], notes: '' },
+    mealTypes: [{ key: 'lunch', label: '午餐' }],
+    summaries: {},
+    meals: [{
+      id: 'm_meal_1', date: '2026-12-24', mealType: 'lunch', mealTypeLabel: '午餐', confidence: 'high',
+      totals: { kcalMin: 500, kcalMax: 600, protein: 30, carbs: 60, fat: 20, sodium: 800 },
+      items: [{ name: '米饭', portion: '1 碗', kcalMin: 200, kcalMax: 250 }],
+      advice: longMealAdvice,
+    }],
+    weekly: [{ weekStart: '2026-12-21', mealCount: 3, avgKcalPerDay: 1800, highSodiumCount: 1, review: longMealAdvice }],
+  }
+  stateQueue = [
+    mealState, false, '', '', null, '',
+    { dataUrl: '', name: '', mediaType: '', date: '2026-12-24', mealType: 'lunch', note: '' },
+    false, null, null,
+  ]
+  const mealsText = textOf(components.MealsTab({ personId: person.id, today: '2026-12-24', onNotice: noop }))
+  check('meals timeline and weekly review use the readable advice card', mealsText.includes('饮食时间线（1）') && mealsText.includes('周汇总与饮食回顾') && mealsText.includes('优先关注') && mealsText.includes('完整建议') && mealsText.includes('这一餐总体均衡') && mealsText.includes('仅供饮食管理参考'))
 }
 
 console.log('light and dark theme tokens')
