@@ -55,6 +55,9 @@ function makeInference(overrides = {}) {
       supporting: [{ id: overrides.recordOldId, quote: 'LDL-C 3.8 mmol/L' }], contradicting: [], missingInfo: ['家族史'],
     }],
     summary: '快速摘要：血脂偏高，建议进一步核对。',
+    decisions: {
+      'iron-deficiency-anemia': { key: 'iron-deficiency-anemia', value: 'ruled-out', titleSnapshot: '缺铁性贫血可能', conditionSnapshot: '缺铁性贫血', reason: '铁代谢检查正常' },
+    },
     ...overrides,
   })
 }
@@ -186,6 +189,8 @@ async function testSuccessLifecycle() {
       check('initial prompt carries scope, baseline and generous budget but no real name', message.content[0].text.includes('目标：基于成员当前全部健康记录与长期记忆') && message.content[0].text.includes('快速通道基线') && message.content[0].text.includes('最多 30 个模型步骤') && message.content[0].text.includes('不是必须用完的目标') && message.content[0].text.includes('后台低优先级任务') && message.content[0].text.includes('成员') && !message.content[0].text.includes('王小明') && !message.content[0].text.includes('submit_deep_analysis 的参数就是最终结构化结果'))
       check('submit stops the loop through pre-step rejection + hook cancel', eq(record.cancelCauses, [{ kind: 'hook', reason: 'deep-submitted' }]) && record.disposed === true && record.runnerError === null && manager.activeRuns.size === 0)
       check('model/hypotheses never touch health.json', await readFile(join(fixture.root, fixture.person.id, 'health.json'), 'utf8') === healthBefore)
+      check('initial prompt carries the user decision list and forbids re-proposing dismissed directions', message.content[0].text.includes('iron-deficiency-anemia') && message.content[0].text.includes('ruled-out') && message.content[0].text.includes('缺铁性贫血'))
+      check('validated deep hypotheses are imported into the shared clue pool once', inference.importCalls.length === 1 && inference.importCalls[0].personId === fixture.person.id && inference.importCalls[0].hypotheses.length === payload.hypotheses.length && inference.importCalls[0].options.source === 'deep' && inference.importCalls[0].options.analysisId === id && inference.importCalls[0].options.model === 'deepseek/deepseek-v4.1-flash', JSON.stringify(inference.importCalls.map((call) => call.options)))
 
       // Persisted record file: no real name, correct schema, no active map.
       const deepDir = join(fixture.root, fixture.person.id, 'deep-analysis')

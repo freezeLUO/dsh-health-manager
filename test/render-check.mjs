@@ -80,11 +80,29 @@ function findHandler(node, name) {
   return props && props.children ? findHandler(props.children, name) : null
 }
 
+/** Collect every host element matching a predicate, expanding function components. */
+function findAll(node, predicate, out = []) {
+  if (node === null || node === undefined || typeof node !== 'object') return out
+  if (Array.isArray(node)) {
+    for (const child of node) findAll(child, predicate, out)
+    return out
+  }
+  const { type, props, children } = node
+  if (typeof type === 'function') {
+    findAll(type({ ...props, children: children.length > 0 ? children : props?.children }), predicate, out)
+    return out
+  }
+  if (predicate(node)) out.push(node)
+  findAll(children, predicate, out)
+  if (props && props.children) findAll(props.children, predicate, out)
+  return out
+}
+
 let definition
 globalThis.window = { __ModuleLoader__: { load: (value) => { definition = value } } }
 const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8').replace(
   "    return {\n      inject: ['slots'],",
-  "    return {\n      __test: { HealthPanel, OverviewTab, HistoryTab, AdviceTab, PersonForm, DailyForm, ReportDialog, DraftDialog, AdviceCard, MemberList, PanelIcon, TrendChart, Modal, MemoryTab, HypothesesTab, MemoryEventCard, MemoryEditDialog, AlertsBanner, HypothesisCard, EvidenceItems, validateReportFiles, reportFileKind, formatFileSize, dragHasFiles, installReportDropHandlers, memoryFileUrl, memoryCategoryLabel, sourceKindLabel, isAudioFile, memoryFileMime, formatClock, formatStamp, resampleToMono16k, encodeWav16kMono, uploadMemoryBlob, Button, C, S, DEEP_CSS },\n      inject: ['slots'],",
+  "    return {\n      __test: { HealthPanel, OverviewTab, HistoryTab, AdviceTab, PersonForm, DailyForm, ReportDialog, DraftDialog, AdviceCard, MemberList, PanelIcon, TrendChart, Modal, MemoryTab, HypothesesTab, MemoryEventCard, MemoryEditDialog, AlertsBanner, HypothesisCard, EvidenceItems, DeepAnalysisTab, deriveClues, normalizeClue, normalizeDecisions, cluePriorityInfo, clueDecisionLabel, validateReportFiles, reportFileKind, formatFileSize, dragHasFiles, installReportDropHandlers, memoryFileUrl, memoryCategoryLabel, sourceKindLabel, isAudioFile, memoryFileMime, formatClock, formatStamp, resampleToMono16k, encodeWav16kMono, uploadMemoryBlob, Button, C, S, DEEP_CSS },\n      inject: ['slots'],",
 )
 new Function(source)()
 const exported = definition.factory((name) => {
@@ -254,12 +272,75 @@ const hypotheses = [
     feedback: { value: 'doctor-confirmed', at: '2026-12-24 10:00:00' },
   },
 ]
+// v2 clue fixture: active clues are separate from user decisions. Array order
+// is deliberately not priority order so the UI sort is exercised.
+const clueFixtures = [
+  {
+    id: 'h_000000000011', key: 'sleep-anxiety', title: '睡眠不足与情绪紧张', condition: '睡眠或焦虑相关问题',
+    priority: 'watch', confidence: 'low',
+    summary: '近两周睡眠约 5 小时、工作压力较大，头痛在休息后减轻。',
+    action: { type: 'lifestyle', department: '', text: '规律作息，记录一周睡眠时长', timeframe: '持续 1 周' },
+    supporting: [{ id: 'm_000000000001', quote: '最近睡眠只有 5 小时左右，工作压力比较大', date: '2026-12-24', label: '头痛伴恶心', kind: 'memory' }],
+    contradicting: [], missingInfo: ['最近一周的睡眠时长'], redFlags: [],
+    source: 'rule', firstSeenAt: '2026-12-22 09:00:00', lastConfirmedAt: '2026-12-24 18:21:00', generatedAt: '2026-12-24 18:21:00',
+    label: '可能与睡眠不足或焦虑有关', urgency: 'self-monitor',
+  },
+  {
+    id: 'h_000000000012', key: 'medication-gi', title: '服用二甲双胍后胃部不适', condition: '药物相关胃肠道反应',
+    priority: 'routine', confidence: 'moderate',
+    summary: '刚开始服二甲双胍，需要留意胃肠道反应。',
+    action: { type: 'doctor', department: '内分泌科', text: '复诊时与开药医生确认是否需要调整', timeframe: '下次复诊' },
+    supporting: [{ id: 'm_000000000002', quote: '二甲双胍 500mg，每日两次，饭后服用', date: '2026-12-23', label: '开始服二甲双胍', kind: 'memory' }],
+    contradicting: [], missingInfo: ['服药后胃部不适持续了多久'], redFlags: [],
+    whenToSeekCare: ['出现严重恶心、呕吐或明显乏力时'],
+    source: 'catalog+llm', firstSeenAt: '2026-12-23 09:10:00', lastConfirmedAt: '2026-12-24 18:21:00', generatedAt: '2026-12-24 18:21:00',
+    label: '药物相关不适', urgency: 'see-doctor',
+  },
+  {
+    id: 'h_000000000013', key: 'headache-bp', title: '反复头痛伴血压偏高', condition: '血压相关头痛或紧张性头痛',
+    priority: 'soon', confidence: 'moderate',
+    summary: '近 1 个月记录到 3 次头痛，其中 2 次伴血压偏高。',
+    action: { type: 'doctor', department: '内科或全科门诊', text: '带上近 1 个月的血压记录和头痛日记', timeframe: '建议 1–2 周内' },
+    supporting: [
+      { id: 'm_000000000001', quote: '头痛发作时测血压 145/92 mmHg', date: '2026-12-24', label: '头痛伴恶心，血压偏高', kind: 'memory' },
+      { id: 'r_0000000001', quote: '收缩压 145 mmHg', date: '2026-11-01', label: '2026-11-01 体检', kind: 'record' },
+    ],
+    contradicting: [{ id: 'm_000000000002', quote: '二甲双胍 500mg，每日两次，饭后服用', date: '2026-12-23', label: '近期开始服二甲双胍', kind: 'memory' }],
+    missingInfo: ['头痛的具体性质和持续时间', '近期睡眠与压力情况', '是否规律监测血压'],
+    redFlags: ['如出现突发剧烈头痛、视物模糊、肢体无力或言语不清，需立即急诊'],
+    whenToSeekCare: ['头痛突然加重或持续不缓解', '血压持续 ≥ 180/120 mmHg 或伴胸痛、呼吸困难'],
+    source: 'catalog+llm', firstSeenAt: '2026-11-20 09:00:00', lastConfirmedAt: '2026-12-24 18:21:00', generatedAt: '2026-12-24 18:21:00',
+    // legacy compatibility fields still returned alongside the v2 clue fields
+    label: '可能与血压波动或紧张性头痛有关', urgency: 'urgent',
+    nextSteps: [
+      { type: 'monitor', text: '连续 3 天早晚各测一次血压并记录', timeframe: '未来 3 天' },
+      { type: 'doctor', text: '带记录到内科或全科门诊评估', timeframe: '2–3 天内' },
+    ],
+    cannotMiss: ['如出现突发剧烈头痛、视物模糊、肢体无力或言语不清，需立即急诊排除脑血管急症'],
+  },
+]
+const clueDecisions = {
+  'sleep-anxiety-old': {
+    key: 'sleep-anxiety-old', clueId: 'h_000000000021', value: 'dismissed', reason: '最近睡眠改善后没有再出现',
+    at: '2026-12-20 10:00:00', titleSnapshot: '与睡眠不足或焦虑有关', conditionSnapshot: '睡眠或焦虑相关问题',
+  },
+  'medication-gi-old': {
+    key: 'medication-gi-old', clueId: 'h_000000000022', value: 'ruled-out', reason: '11 月消化科检查正常',
+    at: '2026-12-19 09:00:00', titleSnapshot: '药物相关不适', conditionSnapshot: '药物相关胃肠道反应',
+  },
+  hypothyroidism: {
+    key: 'hypothyroidism', clueId: 'h_000000000031', value: 'confirmed', reason: '内分泌科已确认，按医嘱随访',
+    at: '2026-12-18 15:00:00', titleSnapshot: '已确认的甲状腺功能减退', conditionSnapshot: '甲状腺功能减退',
+  },
+}
 const richMemory = {
   ...memoryBase,
   events: [chestEvent, ...memoryEvents],
   stats: { total: 4, byCategory: { symptom: 2, medication: 1, wearable: 1 }, blobCount: 4, lastEventAt: '2026-12-24 18:20:00', lastEventDate: '2026-12-24' },
   alerts: memoryAlerts,
   hypotheses,
+  clues: clueFixtures,
+  decisions: clueDecisions,
   analysis: { status: 'done', updatedAt: '2026-12-24 18:21:00', startedAt: '2026-12-24 18:20:05', model: 'deepseek-account/deepseek-flash' },
   summary: '近期记录以头痛、血压偏高和开始服二甲双胍为主。以下方向仅供与医生沟通时参考。',
   questions: ['头痛通常在什么时间更明显？', '最近一周的睡眠时长大约是多少？', '是否每天固定时间测量血压？'],
@@ -279,9 +360,6 @@ const runningMemory = {
 }
 const errorAnalysisMemory = {
   ...richMemory,
-  hypotheses: [],
-  summary: '',
-  questions: [],
   analysis: { status: 'error', updatedAt: '2026-12-24 18:21:00', error: '模型请求超时（30s）' },
 }
 const doneEmptyMemory = {
@@ -289,6 +367,12 @@ const doneEmptyMemory = {
   analysis: { status: 'done', updatedAt: '2026-12-24 18:21:00', startedAt: '2026-12-24 18:20:05', model: 'deepseek-account/deepseek-flash' },
   summary: '',
   questions: [],
+}
+// v1-shaped state: no clues/decisions, only legacy hypotheses with statuses.
+const legacyMemory = {
+  ...memoryBase,
+  hypotheses,
+  analysis: { status: 'done', updatedAt: '2026-12-24 18:21:00', model: 'deepseek-account/deepseek-flash' },
 }
 const noop = () => {}
 const cases = [
@@ -326,7 +410,13 @@ const cases = [
   ['HypothesesTab running empty', () => { stateQueue = []; return components.HypothesesTab({ personId: person.id, memory: runningMemory, memoryError: '', onRefresh: noop, onState: () => true, showNotice: noop }) }],
   ['HypothesesTab analysis error', () => { stateQueue = []; return components.HypothesesTab({ personId: person.id, memory: errorAnalysisMemory, memoryError: '', onRefresh: noop, onState: () => true, showNotice: noop }) }],
   ['HypothesesTab done empty', () => { stateQueue = []; return components.HypothesesTab({ personId: person.id, memory: doneEmptyMemory, memoryError: '', onRefresh: noop, onState: () => true, showNotice: noop }) }],
-  ['HypothesisCard feedback pending', () => { stateQueue = []; return components.HypothesisCard({ hypothesis: hypotheses[0], busy: false, feedbackBusy: 'h_000000000001:helpful', onFeedback: noop }) }],
+  ['HypothesisCard clue collapsed', () => { stateQueue = []; return components.HypothesisCard({ clue: clueFixtures[2], busy: false, feedbackBusy: '', onFeedback: noop, modelText: 'deepseek-account/deepseek-flash' }) }],
+  ['HypothesisCard clue details expanded', () => { stateQueue = [true]; return components.HypothesisCard({ clue: clueFixtures[2], busy: false, feedbackBusy: '', onFeedback: noop, modelText: 'deepseek-account/deepseek-flash' }) }],
+  ['HypothesisCard clue reject menu', () => { stateQueue = [false, true]; return components.HypothesisCard({ clue: clueFixtures[2], busy: false, feedbackBusy: '', onFeedback: noop }) }],
+  ['HypothesisCard legacy fallback', () => { stateQueue = []; return components.HypothesisCard({ hypothesis: hypotheses[0], busy: false, feedbackBusy: '', onFeedback: noop }) }],
+  ['HypothesisCard pending decision', () => { stateQueue = []; return components.HypothesisCard({ clue: clueFixtures[2], busy: false, feedbackBusy: 'h_000000000013:dismissed', onFeedback: noop }) }],
+  ['HypothesesTab legacy fallback', () => { stateQueue = []; return components.HypothesesTab({ personId: person.id, memory: legacyMemory, memoryError: '', onRefresh: noop, onState: () => true, showNotice: noop }) }],
+  ['HypothesesTab history expanded', () => { stateQueue = [false, '', '', '', 'closed']; return components.HypothesesTab({ personId: person.id, memory: richMemory, memoryError: '', onRefresh: noop, onState: () => true, showNotice: noop }) }],
 ]
 
 for (const [name, run] of cases) {
@@ -498,55 +588,176 @@ console.log('memory timeline rendering')
   check('edit dialog prefills the note text', editText.includes('今天下午开始头痛，伴恶心'))
 }
 
-console.log('hypotheses rendering')
+console.log('hypotheses rendering (clues & decisions)')
 {
-  const richText = collect(() => components.HypothesesTab({ personId: person.id, memory: richMemory, memoryError: '', onRefresh: noop, onState: () => true, showNotice: noop }))
-  check('hypotheses shows non-diagnosis disclaimer and emergency guidance', richText.includes('这不是诊断。') && richText.includes('不能替代医生面诊') && richText.includes('120'))
-  check('emergency alert is prominent with heading, rule, action and evidence', richText.includes('紧急提醒：请立即联系急救或前往急诊') && richText.includes('记录中出现胸痛/胸闷，请立即就医') && richText.includes('立即拨打 120') && richText.includes('胸痛可能是心血管急症') && richText.includes('胸痛记录'))
-  check('urgent alert is shown too', richText.includes('尽快就医提醒') && richText.includes('头痛伴血压偏高，建议尽快就医') && richText.includes('今天内前往内科或全科门诊就诊'))
-  check('analysis done state shows timestamps and model', richText.includes('评估已完成') && richText.includes('最近评估：2026-12-24 18:21:00') && richText.includes('模型：deepseek-account/deepseek-flash'))
-  check('summary and follow-up questions render', richText.includes('本次评估摘要') && richText.includes('近期记录以头痛、血压偏高和开始服二甲双胍为主') && richText.includes('可以补充或与医生讨论的问题') && richText.includes('头痛通常在什么时间更明显？'))
-  check('hypothesis cards show label, urgency and confidence', richText.includes('可能与血压波动或紧张性头痛有关') && richText.includes('尽快就医') && richText.includes('置信度：中') && richText.includes('建议就诊') && richText.includes('观察记录') && richText.includes('置信度：低'))
-  check('hypothesis cards show status badges', richText.includes('新发现') && richText.includes('有证据支持') && richText.includes('医生已确认'))
-  check('supporting evidence renders quote, date, label and kind', richText.includes('支持证据') && richText.includes('测了血压 145/92 mmHg') && richText.includes('健康记录') && richText.includes('长期记忆') && richText.includes('2026-11-01 体检'))
-  check('contradicting evidence and missing info render', richText.includes('反证 / 不一致的线索') && richText.includes('近期开始服二甲双胍') && richText.includes('还缺少的信息') && richText.includes('头痛的具体性质和持续时间'))
-  check('next steps render type, text and timeframe', richText.includes('建议下一步') && richText.includes('监测记录') && richText.includes('连续 3 天早晚各测一次血压并记录') && richText.includes('时间：未来 3 天') && richText.includes('就医/咨询') && richText.includes('建议检查') && richText.includes('生活方式'))
-  check('cannot-miss and when-to-seek-care sections render', richText.includes('需要医生留意排除的情况（不能漏掉）') && richText.includes('需立即急诊排除脑血管急症') && richText.includes('何时需要就医') && richText.includes('头痛突然加重或持续不缓解'))
-  check('feedback buttons render for every hypothesis', ['符合我的情况', '不太对', '医生已确认', '已排除'].every((label) => richText.includes(label)))
-  check('existing feedback is reflected on the buttons', richText.includes('✓ 符合我的情况') && richText.includes('✓ 医生已确认') && richText.includes('已反馈：符合我的情况') && richText.includes('已反馈：医生已确认'))
-  check('rich hypotheses do not show the empty state', !richText.includes('暂未评估出风险'))
+  const renderTab = (memory, queue) => collect(() => components.HypothesesTab({
+    personId: person.id, memory, memoryError: '', onRefresh: noop, onState: () => true, showNotice: noop,
+  }), queue)
+  const richText = renderTab(richMemory)
+  check('header keeps title, one-line note, last evaluation time and small actions', richText.includes('健康线索') && richText.includes('这是健康线索，不是诊断。') && richText.includes('120') && richText.includes('上次评估：2026-12-24 18:21:00') && richText.includes('更新线索') && richText.includes('深入复核'))
+  check('large disclaimer, summary, questions, model name and status dot are removed', !richText.includes('不能替代医生面诊') && !richText.includes('本次评估摘要') && !richText.includes('可以补充或与医生讨论的问题') && !richText.includes('头痛通常在什么时间更明显？') && !richText.includes('模型：deepseek-account/deepseek-flash') && !richText.includes('评估已完成'))
+  check('emergency alert banner stays at the top, independent of clues', richText.includes('紧急提醒：请立即联系急救或前往急诊') && richText.includes('记录中出现胸痛/胸闷，请立即就医') && richText.includes('今天内前往内科或全科门诊就诊'))
+  check('compact clue card shows pattern, direction, priority, reason and one action', richText.includes('反复头痛伴血压偏高') && richText.includes('可能需要排查：') && richText.includes('血压相关头痛或紧张性头痛') && richText.includes('建议尽快门诊') && richText.includes('近 1 个月记录到 3 次头痛') && richText.includes('下一步：') && richText.includes('内科或全科门诊') && richText.includes('带上近 1 个月的血压记录和头痛日记') && richText.includes('时间：建议 1–2 周内'))
+  check('clues are sorted by priority soon → routine → watch', richText.indexOf('反复头痛伴血压偏高') < richText.indexOf('服用二甲双胍后胃部不适') && richText.indexOf('服用二甲双胍后胃部不适') < richText.indexOf('睡眠不足与情绪紧张') && richText.includes('建议近期门诊') && richText.includes('继续观察'))
+  check('confidence is not a main chip; details stay collapsed by default', !richText.includes('置信度') && !richText.includes('依据充分程度') && richText.includes('查看依据') && richText.includes('驳回 ▾') && !richText.includes('支持证据') && !richText.includes('头痛发作时测血压 145/92 mmHg') && !richText.includes('还没确定的信息') && !richText.includes('需要警惕的表现') && !richText.includes('线索来源'))
+  check('reject menu stays closed until asked', !richText.includes('不像我的情况') && !richText.includes('医生已确认') && !richText.includes('可选：补充一句说明'))
+  check('history groups derive counts from decisions and stay collapsed', richText.includes('已驳回 / 已就医排除 (2)') && richText.includes('已确认，按医嘱管理 (1)') && !richText.includes('与睡眠不足或焦虑有关') && !richText.includes('已确认的甲状腺功能减退') && !richText.includes('备注：'))
+  check('empty wording does not imply a clean bill of health', !richText.includes('暂未评估出风险') && !richText.includes('目前没有需要特别留意的线索'))
+
+  stateQueue = [true]
+  const expandedText = textOf(components.HypothesisCard({ clue: clueFixtures[2], busy: false, feedbackBusy: '', onFeedback: noop, modelText: 'deepseek-account/deepseek-flash' }))
+  check('view-details reveals supporting and contradicting evidence with date, label and kind', expandedText.includes('收起依据') && expandedText.includes('支持证据（2）') && expandedText.includes('相反证据（1）') && expandedText.includes('头痛发作时测血压 145/92 mmHg') && expandedText.includes('2026-11-01 体检') && expandedText.includes('健康记录') && expandedText.includes('长期记忆') && expandedText.includes('近期开始服二甲双胍'))
+  check('view-details reveals missing info, red flags, extra steps and internal evaluation info', expandedText.includes('还没确定的信息') && expandedText.includes('头痛的具体性质和持续时间') && expandedText.includes('需要警惕的表现（红旗症状）') && expandedText.includes('需立即急诊') && expandedText.includes('何时需要就医') && expandedText.includes('更完整的下一步') && expandedText.includes('连续 3 天早晚各测一次血压并记录') && expandedText.includes('依据充分程度：中') && expandedText.includes('评估时间：2026-12-24 18:21:00') && expandedText.includes('首次出现：2026-11-20 09:00:00') && expandedText.includes('线索来源：线索目录 + 模型') && expandedText.includes('模型：deepseek-account/deepseek-flash') && !expandedText.includes('置信度'))
+
+  stateQueue = [false, true]
+  const menuTree = components.HypothesisCard({ clue: clueFixtures[2], busy: false, feedbackBusy: '', onFeedback: noop })
+  const menuText = textOf(menuTree)
+  const menuInput = findAll(menuTree, (node) => node.type === 'input')[0]
+  check('reject menu offers three decisions and an optional note', menuText.includes('不像我的情况') && menuText.includes('已就医排除') && menuText.includes('医生已确认') && Boolean(menuInput) && String(menuInput.props.placeholder || '').includes('可选'))
+  const menuCalls = []
+  stateQueue = [false, true]
+  const menuTree2 = components.HypothesisCard({ clue: clueFixtures[2], busy: false, feedbackBusy: '', onFeedback: (clue, value, reason) => menuCalls.push({ id: clue.id, value, reason }) })
+  const menuItems = findAll(menuTree2, (node) => node.props && node.props.role === 'menuitem')
+  check('reject menu renders three menuitem buttons', menuItems.length === 3)
+  for (const item of menuItems) item.props.onClick?.()
+  check('reject menu submits dismissed / ruled-out / confirmed with the clue id', menuCalls.map((call) => call.value).join(',') === 'dismissed,ruled-out,confirmed' && menuCalls.every((call) => call.id === 'h_000000000013'))
+
+  const legacyText = renderTab(legacyMemory)
+  check('legacy hypotheses without clues/decisions still render as compact clues', legacyText.includes('可能与血压波动或紧张性头痛有关') && legacyText.includes('建议尽快门诊') && legacyText.includes('连续 3 天早晚各测一次血压并记录') && legacyText.includes('可能与睡眠不足或焦虑有关') && legacyText.includes('继续观察') && !legacyText.includes('药物相关不适') && !legacyText.includes('置信度'))
+  check('legacy confirmed status moves into the confirmed history group', legacyText.includes('已驳回 / 已就医排除 (0)') && legacyText.includes('已确认，按医嘱管理 (1)'))
+  const legacyDecisions = components.normalizeDecisions(legacyMemory)
+  const legacyClues = components.deriveClues(legacyMemory, legacyDecisions)
+  check('legacy derivation keeps active clues and excludes decided ones', legacyClues.length === 2 && legacyClues[0].id === 'h_000000000001' && legacyClues[0].priority.key === 'soon' && legacyClues[0].action.department === '' && legacyClues[0].action.text === '连续 3 天早晚各测一次血压并记录')
+  check('legacy decisions use the hypothesis id as clueId', legacyDecisions.length === 1 && legacyDecisions[0].value === 'confirmed' && legacyDecisions[0].clueId === 'h_000000000003')
+
+  const closedHistory = renderTab(richMemory, [false, '', '', '', 'closed'])
+  check('expanded rejected history shows title, decision text, time and note', closedHistory.includes('与睡眠不足或焦虑有关') && closedHistory.includes('不像我的情况') && closedHistory.includes('2026-12-20 10:00:00') && closedHistory.includes('备注：最近睡眠改善后没有再出现') && closedHistory.includes('药物相关不适') && closedHistory.includes('2026-12-19 09:00:00') && closedHistory.includes('备注：11 月消化科检查正常') && closedHistory.includes('恢复'))
+  const confirmedHistory = renderTab(richMemory, [false, '', '', '', 'confirmed'])
+  check('expanded confirmed history shows doctor-confirmed rows', confirmedHistory.includes('已确认的甲状腺功能减退') && confirmedHistory.includes('医生已确认') && confirmedHistory.includes('2026-12-18 15:00:00') && confirmedHistory.includes('备注：内分泌科已确认，按医嘱随访') && confirmedHistory.includes('恢复'))
 
   const globalAlertsText = collect(() => components.HypothesesTab({ personId: person.id, memory: richMemory, memoryError: '', onRefresh: noop, onState: () => true, showNotice: noop, globalAlerts: true }))
-  check('globalAlerts avoids duplicating the panel-level alert banner', !globalAlertsText.includes('紧急提醒：请立即联系急救或前往急诊') && globalAlertsText.includes('记录中出现胸痛') === false && globalAlertsText.includes('可能与血压波动或紧张性头痛有关'))
+  check('globalAlerts avoids duplicating the panel-level alert banner', !globalAlertsText.includes('紧急提醒：请立即联系急救或前往急诊') && globalAlertsText.includes('反复头痛伴血压偏高'))
 
-  const emptyText = collect(() => components.HypothesesTab({ personId: person.id, memory: memoryBase, memoryError: '', onRefresh: noop, onState: () => true, showNotice: noop }))
-  check('hypotheses empty state explains next steps', emptyText.includes('还没有可展示的评估结果') && emptyText.includes('重新评估') && emptyText.includes('不要等待评估结果'))
+  const emptyText = renderTab(memoryBase)
+  check('empty state says there are no clues to watch and that new evidence updates it', emptyText.includes('目前没有需要特别留意的线索。') && emptyText.includes('继续记录，有新的依据会自动更新。') && !emptyText.includes('暂未评估出风险'))
 
-  const pendingText = collect(() => components.HypothesesTab({ personId: person.id, memory: pendingMemory, memoryError: '', onRefresh: noop, onState: () => true, showNotice: noop }))
-  check('pending analysis copy shows queueing state and keeps prior cards', pendingText.includes('已收到新记录，正在排队评估可能的方向') && pendingText.includes('评估更新中，以下为已有结果（如有）') && pendingText.includes('可能与血压波动或紧张性头痛有关'))
+  const pendingText = renderTab(pendingMemory)
+  check('pending analysis shows a lightweight inline status and keeps prior clues', pendingText.includes('正在排队更新线索') && pendingText.includes('上次评估：2026-12-24 18:21:00') && pendingText.includes('反复头痛伴血压偏高') && pendingText.includes('睡眠不足与情绪紧张'))
 
-  const runningText = collect(() => components.HypothesesTab({ personId: person.id, memory: runningMemory, memoryError: '', onRefresh: noop, onState: () => true, showNotice: noop }))
-  check('running analysis copy shows progress and empty placeholder', runningText.includes('正在结合长期记忆评估可能的方向') && runningText.includes('正在评估，完成后会在这里列出可能的方向与依据') && runningText.includes('可能的方向（0）'))
+  const runningText = renderTab(runningMemory)
+  check('running analysis shows inline progress with the empty clue state', runningText.includes('正在结合长期记忆更新线索') && runningText.includes('目前没有需要特别留意的线索。'))
 
-  const errorText = collect(() => components.HypothesesTab({ personId: person.id, memory: errorAnalysisMemory, memoryError: '', onRefresh: noop, onState: () => true, showNotice: noop }))
-  check('analysis error shows reason and retry guidance', errorText.includes('评估暂未完成') && errorText.includes('模型请求超时（30s）') && errorText.includes('本次评估没有完成，暂时没有新的可能方向') && errorText.includes('重新评估'))
+  const errorText = renderTab(errorAnalysisMemory)
+  check('analysis error is inline, keeps prior clues and offers retry', errorText.includes('本次评估未完成') && errorText.includes('模型请求超时（30s）') && errorText.includes('重试') && errorText.includes('反复头痛伴血压偏高') && errorText.includes('睡眠不足与情绪紧张'))
+  check('analysis error does not replace prior clues with a scary full-page warning', !errorText.includes('暂未评估出风险') && !errorText.includes('还没有可展示的评估结果'))
 
-  const doneEmptyText = collect(() => components.HypothesesTab({ personId: person.id, memory: doneEmptyMemory, memoryError: '', onRefresh: noop, onState: () => true, showNotice: noop }))
-  check('completed analysis with no risks says so explicitly', doneEmptyText.includes('评估已完成') && doneEmptyText.includes('暂未评估出风险。') && !doneEmptyText.includes('评估暂未完成'))
+  const doneEmptyText = renderTab(doneEmptyMemory)
+  check('completed analysis with no clues avoids implying a clean check', doneEmptyText.includes('上次评估：2026-12-24 18:21:00') && doneEmptyText.includes('目前没有需要特别留意的线索。') && !doneEmptyText.includes('暂未评估出风险') && !doneEmptyText.includes('评估已完成'))
 
-  const loadingText = collect(() => components.HypothesesTab({ personId: person.id, memory: null, memoryError: '', onRefresh: noop, onState: () => true, showNotice: noop }))
+  const loadingText = renderTab(null)
   check('hypotheses loading state', loadingText.includes('正在加载评估结果'))
   const loadErrorText = collect(() => components.HypothesesTab({ personId: person.id, memory: null, memoryError: '请求失败（HTTP 502）', onRefresh: noop, onState: () => true, showNotice: noop }))
-  check('hypotheses load error offers retry', loadErrorText.includes('无法加载可能的问题：请求失败（HTTP 502）') && loadErrorText.includes('重新加载'))
+  check('hypotheses load error offers retry', loadErrorText.includes('无法加载健康线索：请求失败（HTTP 502）') && loadErrorText.includes('重新加载'))
   const staleErrorText = collect(() => components.HypothesesTab({ personId: person.id, memory: richMemory, memoryError: '请求超时', onRefresh: noop, onState: () => true, showNotice: noop }))
-  check('hypotheses stale error keeps results with warning', staleErrorText.includes('刷新失败：请求超时') && staleErrorText.includes('当前显示的是上次加载的结果') && staleErrorText.includes('可能与血压波动或紧张性头痛有关'))
+  check('hypotheses stale error keeps results with warning', staleErrorText.includes('刷新失败：请求超时') && staleErrorText.includes('当前显示的是上次加载的结果') && staleErrorText.includes('反复头痛伴血压偏高'))
+
+  // Emergency alerts keep showing even when every clue has been decided.
+  const allDecidedMemory = {
+    ...richMemory,
+    clues: [],
+    decisions: Object.assign({}, clueDecisions, {
+      'headache-bp': {
+        key: 'headache-bp', clueId: 'h_000000000013', value: 'dismissed', reason: '',
+        at: '2026-12-25 09:00:00', titleSnapshot: '反复头痛伴血压偏高', conditionSnapshot: '血压相关头痛或紧张性头痛',
+      },
+    }),
+  }
+  const allDecidedText = renderTab(allDecidedMemory)
+  check('deciding every clue never hides the emergency alert banner', allDecidedText.includes('目前没有需要特别留意的线索。') && allDecidedText.includes('紧急提醒：请立即联系急救或前往急诊') && allDecidedText.includes('尽快就医提醒') && allDecidedText.includes('已驳回 / 已就医排除 (3)'))
+}
+
+console.log('hypotheses feedback wiring')
+{
+  const realFetch = globalThis.fetch
+  const requests = []
+  try {
+    globalThis.fetch = async (url, options) => {
+      requests.push({ url, body: JSON.parse(options.body) })
+      return { status: 200, json: async () => ({ ok: true, data: richMemory }) }
+    }
+    stateQueue = [false, '', '', '', 'closed']
+    const tree = components.HypothesesTab({ personId: person.id, memory: richMemory, memoryError: '', onRefresh: noop, onState: () => true, showNotice: noop })
+    stateQueue = []
+    const restoreButton = findAll(tree, (node) => node.type === 'button' && typeof node.props.onClick === 'function' && textOf(node).trim() === '恢复')[0]
+    check('history rows expose a restore action', Boolean(restoreButton))
+    restoreButton.props.onClick()
+    restoreButton.props.onClick()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const call = requests[0]
+    check('restore sends hypotheses.feedback with restore and the decision clueId', requests.length === 1 && call.url === '/health-manager/api' && call.body.action === 'hypotheses.feedback' && call.body.personId === person.id && call.body.hypothesisId === 'h_000000000021' && call.body.feedback === 'restore')
+  } finally {
+    globalThis.fetch = realFetch
+  }
+}
+
+console.log('deep page no longer duplicates the hypotheses list')
+{
+  const deepResult = {
+    summary: '本次深度复核的摘要',
+    overallRiskLevel: 'medium',
+    hypotheses: [
+      {
+        label: '深度的假设方向', urgency: 'urgent', confidence: 'moderate', summary: '深度复核理由不应出现在第二套卡片列表中',
+        supporting: [{ eventId: 'm_000000000001', quote: '测了血压 145/92 mmHg', date: '2026-12-24', label: '头痛伴恶心', kind: 'memory' }],
+        contradicting: [], missingInfo: ['缺失的深度信息'],
+        nextSteps: [{ type: 'doctor', text: '尽快至内科门诊评估', timeframe: '1 周内' }], cannotMiss: [], whenToSeekCare: [],
+      },
+    ],
+    advice: {
+      summary: '健康建议摘要', overallRiskLevel: 'medium',
+      systems: [{ system: '代谢失衡系统', status: '关注', finding: '空腹血糖 6.4 mmol/L', advice: '减少精制碳水' }],
+      risks: [{ level: 'medium', system: '代谢失衡系统', title: '空腹血糖受损', detail: '建议复查' }],
+      diet: [{ title: '少糖', detail: '减少含糖饮料' }], fitness: [], monitoring: [], trend: [],
+    },
+    citations: [{ eventId: 'm_000000000001', quote: '测了血压 145/92 mmHg', date: '2026-12-24', label: '头痛伴恶心', kind: 'memory' }],
+    adviceEvidence: {},
+  }
+  const deepView = {
+    id: 'd_ui0hint01', personId: person.id, status: 'done', target: { kind: 'person' }, focus: 'all',
+    createdAt: '2026-12-26 00:48:15', startedAt: '2026-12-26 00:48:16', finishedAt: '2026-12-26 00:49:04', durationMs: 48000,
+    model: { provider: 'deepseek', model: 'deepseek-v4.1-flash' }, stale: false,
+    overallRiskLevel: 'medium', summary: '本次深度复核的摘要',
+    evidence: { hash: 'abcdef1234567890', snapshotAt: '2026-12-26 00:48:15', recordCount: 2, eventCount: 4, sources: [] },
+    budget: { maxSteps: 6, maxToolCalls: 10, timeLimitMs: 120000 }, progress: {},
+    trace: [{ type: 'step', step: 1, at: '2026-12-26 00:48:16', durationMs: 1000, summary: '只读检索', tools: [] }],
+    result: deepResult,
+    validation: { checked: true, citations: 1, warnings: [] },
+    overlap: { quickEvidenceIds: [], newEvidenceCount: 1, citedEvidenceCount: 1, quickCitedCount: 0 },
+    error: null,
+  }
+  const deepState = {
+    available: true, suggestion: { recommended: false, reasons: [] }, active: null,
+    latest: deepView, history: [deepView],
+  }
+  stateQueue = []
+  const deepTree = components.DeepAnalysisTab({
+    person: { ...person, name: '测试成员' }, personId: person.id, deepState, deepError: '', deepStarting: false,
+    records, onRefresh: noop, onStartNew: noop, onRerun: noop, onCancel: noop, onOpenSource: noop, onDelete: noop,
+  })
+  stateQueue = []
+  const before = failures.length
+  walk(deepTree, 'DeepAnalysisTab')
+  check('deep result renders without errors', failures.length === before)
+  const deepText = textOf(deepTree)
+  check('deep result points to the single clues list and keeps advice on the page', deepText.includes('本次复核的线索已并入「健康线索」，健康建议仍在本页查看。') && deepText.includes('健康建议') && deepText.includes('减少含糖饮料'))
+  check('deep result no longer renders a second hypotheses card list', !deepText.includes('可能的问题（风险假设）') && !deepText.includes('只读结果 · 不在此提交反馈') && !deepText.includes('展开依据与下一步') && !deepText.includes('缺失的深度信息'))
 }
 
 console.log('health panel tabs, alerts and polling wiring')
 {
   const baseView = { status: 'ready', people: [person], dataDir: 'D:/data', today: '2026-12-24', model: { provider: 'p', model: 'm' }, error: '' }
   const memoryPanelText = collect(() => components.HealthPanel(), [baseView, person.id, detail, 'memory', null, '', null, null, null, richMemory, ''])
-  check('panel tabs include memory and hypotheses', memoryPanelText.includes('概览') && memoryPanelText.includes('长期记忆') && memoryPanelText.includes('可能的问题') && memoryPanelText.includes('历史记录') && memoryPanelText.includes('健康建议'))
+  check('panel tabs include memory and hypotheses', memoryPanelText.includes('概览') && memoryPanelText.includes('长期记忆') && memoryPanelText.includes('健康线索') && memoryPanelText.includes('历史记录') && memoryPanelText.includes('健康建议'))
   check('memory tab renders with panel data', memoryPanelText.includes('记一笔') && memoryPanelText.includes('记忆时间线') && memoryPanelText.includes('今天下午开始头痛，伴恶心'))
   check('alerts are visible above the memory tab', memoryPanelText.includes('紧急提醒：请立即联系急救或前往急诊') && memoryPanelText.includes('记录中出现胸痛/胸闷，请立即就医') && memoryPanelText.includes('尽快就医提醒'))
 
@@ -558,7 +769,7 @@ console.log('health panel tabs, alerts and polling wiring')
 
   const hypothesesPanelText = collect(() => components.HealthPanel(), [baseView, person.id, detail, 'hypotheses', null, '', null, null, null, richMemory, ''])
   const alertHeadingCount = hypothesesPanelText.split('紧急提醒：请立即联系急救或前往急诊').length - 1
-  check('hypotheses tab renders inside the panel', hypothesesPanelText.includes('可能的问题（风险假设）') && hypothesesPanelText.includes('这不是诊断。') && hypothesesPanelText.includes('可能与血压波动或紧张性头痛有关'))
+  check('hypotheses tab renders inside the panel', hypothesesPanelText.includes('健康线索') && hypothesesPanelText.includes('这是健康线索，不是诊断。') && hypothesesPanelText.includes('反复头痛伴血压偏高'))
   check('alerts render exactly once on the hypotheses tab', alertHeadingCount === 1 && hypothesesPanelText.includes('记录中出现胸痛/胸闷，请立即就医'))
 }
 

@@ -255,19 +255,26 @@ export function createFakeAgents(behaviorFor = () => ({})) {
 }
 
 /** Minimal deterministic inference stub. */
-export function createInferenceStub({ hypotheses = [], alerts = [], summary = '' } = {}) {
+export function createInferenceStub({ hypotheses = [], alerts = [], summary = '', decisions = {} } = {}) {
   const state = {
     analysis: { status: 'done', updatedAt: '2026-12-26T00:00:00', startedAt: '2026-12-25T23:59:50', error: null, model: 'test/model' },
     alerts: alerts.slice(),
     hypotheses: hypotheses.slice(),
+    decisions: JSON.parse(JSON.stringify(decisions || {})),
+    archive: [],
     summary,
     questions: [],
   }
   return {
     state,
+    importCalls: [],
     async getState() { return JSON.parse(JSON.stringify(state)) },
     async schedule() { return state },
     async refresh() { return state },
+    async importExternalClues(personId, hypotheses, options = {}) {
+      this.importCalls.push({ personId, hypotheses: JSON.parse(JSON.stringify(hypotheses || [])), options: JSON.parse(JSON.stringify(options)) })
+      return JSON.parse(JSON.stringify(state))
+    },
     dispose() {},
   }
 }

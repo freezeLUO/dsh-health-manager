@@ -453,8 +453,11 @@ window.__ModuleLoader__.load({
       return value === 'helpful' ? '已记录反馈：符合我的情况'
         : value === 'not-relevant' ? '已记录反馈：不太对'
           : value === 'doctor-confirmed' ? '已记录反馈：医生已确认'
-            : value === 'ruled-out' ? '已记录反馈：已排除'
-              : '已记录反馈'
+            : value === 'ruled-out' ? '已记录：已就医排除'
+              : value === 'dismissed' ? '已记录：不像我的情况'
+                : value === 'confirmed' ? '已记录：医生已确认'
+                  : value === 'restore' ? '已恢复这条线索'
+                    : '已记录反馈'
     }
 
     /** The API may echo feedback as a string or as an object with a value. */
@@ -499,6 +502,208 @@ window.__ModuleLoader__.load({
         .filter((item) => item && typeof item === 'object')
         .slice()
         .sort((left, right) => urgencyInfo(left.urgency).rank - urgencyInfo(right.urgency).rank)
+    }
+
+    // ------------------------------------------ clue & decision display helpers
+    // 「健康线索」v2：活跃线索（clues）与用户决定（decisions）分离。旧的
+    // hypotheses/urgency/nextSteps/cannotMiss 字段仍作为兼容兜底。
+    const CLUE_PRIORITY_LEVELS = [
+      { key: 'soon', label: '建议尽快门诊', tone: 'err', color: C.err, rank: 0 },
+      { key: 'routine', label: '建议近期门诊', tone: 'warn', color: C.warn, rank: 1 },
+      { key: 'watch', label: '继续观察', tone: 'ok', color: C.ok, rank: 2 },
+    ]
+
+    /** Priority is one of soon / routine / watch; legacy urgency maps onto it. */
+    function cluePriorityInfo(priority) {
+      const value = priority && typeof priority === 'object'
+        ? String(priority.key || priority.label || '').trim()
+        : String(priority || '').trim()
+      const direct = CLUE_PRIORITY_LEVELS.find((item) => item.key === value)
+      if (direct) return direct
+      if (value === 'emergency' || value === 'urgent') return CLUE_PRIORITY_LEVELS[0]
+      if (value === 'see-doctor') return CLUE_PRIORITY_LEVELS[1]
+      return CLUE_PRIORITY_LEVELS[2]
+    }
+
+    function clueDecisionLabel(value) {
+      return value === 'dismissed' ? '不像我的情况'
+        : value === 'ruled-out' ? '已就医排除'
+          : value === 'confirmed' ? '医生已确认'
+            : value === 'restore' ? '已恢复'
+              : String(value || '')
+    }
+
+    function clueSourceLabel(source) {
+      const value = String(source || '').trim()
+      if (!value) return ''
+      if (value === 'rule') return '规则'
+      if (value === 'catalog+llm') return '线索目录 + 模型'
+      if (value === 'catalog') return '线索目录'
+      if (value === 'llm') return '模型'
+      if (value === 'deep') return '深度复核'
+      if (value === 'legacy') return '旧数据'
+      return value
+    }
+
+    /** Map a legacy hypothesis status/feedback value onto a v2 decision value. */
+    function legacyDecisionValue(hypothesis) {
+      if (!hypothesis || typeof hypothesis !== 'object') return ''
+      const raw = hypothesisFeedbackValue(hypothesis) || (typeof hypothesis.status === 'string' ? hypothesis.status : '')
+      if (raw === 'dismissed' || raw === 'not-relevant') return 'dismissed'
+      if (raw === 'ruled-out') return 'ruled-out'
+      if (raw === 'doctor-confirmed' || raw === 'confirmed') return 'confirmed'
+      return ''
+    }
+
+    /** Normalize one active clue, falling back to the legacy hypothesis shape. */
+    function normalizeClue(raw) {
+      if (!raw || typeof raw !== 'object') return null
+      const id = raw.id !== undefined && raw.id !== null && String(raw.id).length > 0 ? String(raw.id)
+        : raw.key !== undefined && raw.key !== null ? String(raw.key) : ''
+      if (!id) return null
+      const title = itemText(raw.title) || itemText(raw.observedPattern) || itemText(raw.label)
+        || itemText(raw.condition) || itemText(raw.conditionDirection) || '需要留意的健康线索'
+      const condition = itemText(raw.condition) || itemText(raw.conditionDirection) || ''
+      const nextSteps = asArray(raw.nextSteps).filter((step) => step !== null && step !== undefined && (typeof step !== 'object' || Object.keys(step).length > 0))
+      let action = null
+      if (raw.action && typeof raw.action === 'object') {
+        action = {
+          type: raw.action.type ? String(raw.action.type) : '',
+          department: itemText(raw.action.department || raw.action.specialty),
+          text: itemText(raw.action),
+          timeframe: itemText(raw.action.timeframe || raw.action.when),
+        }
+      } else if (typeof raw.action === 'string' && raw.action.trim()) {
+        action = { type: '', department: '', text: raw.action.trim(), timeframe: '' }
+      } else {
+        const first = nextSteps[0]
+        if (first && typeof first === 'object') {
+          action = {
+            type: first.type ? String(first.type) : '',
+            department: itemText(first.department || first.specialty),
+            text: itemText(first),
+            timeframe: itemText(first.timeframe || first.when),
+          }
+        } else if (typeof first === 'string' && first.trim()) {
+          action = { type: '', department: '', text: first.trim(), timeframe: '' }
+        }
+      }
+      if (action && !action.type && !action.department && !action.text && !action.timeframe) action = null
+      const evidence = asArray(raw.evidence).filter((item) => item && typeof item === 'object')
+      const supporting = raw.supporting !== undefined
+        ? asArray(raw.supporting)
+        : evidence.filter((item) => !item.role || item.role === 'support')
+      const contradicting = raw.contradicting !== undefined
+        ? asArray(raw.contradicting)
+        : evidence.filter((item) => item.role === 'contradict' || item.role === 'contradicting')
+      const missingRaw = raw.missingInfo !== undefined ? raw.missingInfo : raw.missing
+      const redFlagsRaw = raw.redFlags !== undefined ? raw.redFlags : raw.cannotMiss
+      const redFlags = asArray(redFlagsRaw).map(itemText).filter(Boolean)
+      // The backend mirrors redFlags into whenToSeekCare for compatibility;
+      // don't render the same lines twice in the details drawer.
+      const whenToSeekCare = asArray(raw.whenToSeekCare).map(itemText)
+        .filter((item) => item && !redFlags.includes(item))
+      // Idempotent: an already-normalized clue carries priority as an object.
+      const priorityRaw = raw.priority && typeof raw.priority === 'object'
+        ? raw.priority.key || raw.priority.label || ''
+        : raw.priority
+      const priorityValue = priorityRaw || raw.urgency || ''
+      return {
+        id,
+        key: raw.key !== undefined && raw.key !== null ? String(raw.key) : '',
+        stage: raw.stage ? String(raw.stage) : '',
+        title,
+        condition,
+        priorityKey: priorityRaw ? String(priorityRaw) : raw.urgency ? String(raw.urgency) : '',
+        priority: cluePriorityInfo(priorityValue),
+        confidence: raw.confidence ? String(raw.confidence) : '',
+        summary: typeof raw.summary === 'string' && raw.summary.trim() ? raw.summary.trim()
+          : typeof raw.reason === 'string' ? raw.reason.trim() : '',
+        action,
+        supporting,
+        contradicting,
+        missingInfo: asArray(missingRaw).map(itemText).filter(Boolean),
+        redFlags,
+        whenToSeekCare,
+        nextSteps,
+        source: raw.source ? String(raw.source) : '',
+        firstSeenAt: raw.firstSeenAt || raw.generatedAt || raw.createdAt || '',
+        lastConfirmedAt: raw.lastConfirmedAt || raw.updatedAt || raw.generatedAt || '',
+        generatedAt: raw.generatedAt || raw.updatedAt || '',
+      }
+    }
+
+    /**
+     * Decisions keyed by clue key. v1 state had no `decisions`: derive them from
+     * legacy hypothesis status/feedback so excluded items stay in history.
+     */
+    function normalizeDecisions(memory) {
+      const state = memory && typeof memory === 'object' ? memory : {}
+      const raw = state.decisions
+      let entries = []
+      if (Array.isArray(raw)) entries = raw
+      else if (raw && typeof raw === 'object') {
+        entries = Object.keys(raw).map((key) => {
+          const value = raw[key]
+          if (!value || typeof value !== 'object') return null
+          return Object.assign({ key }, value)
+        })
+      }
+      const toDecision = (item) => ({
+        key: item.key !== undefined && item.key !== null ? String(item.key) : '',
+        clueId: item.clueId !== undefined && item.clueId !== null ? String(item.clueId) : '',
+        value: String(item.value || ''),
+        reason: typeof item.reason === 'string' ? item.reason.trim() : '',
+        at: item.at || item.updatedAt || item.createdAt || '',
+        titleSnapshot: typeof item.titleSnapshot === 'string' ? item.titleSnapshot : '',
+        conditionSnapshot: typeof item.conditionSnapshot === 'string' ? item.conditionSnapshot : '',
+      })
+      let decisions = entries
+        .filter((item) => item && typeof item === 'object' && item.value)
+        .map(toDecision)
+        .filter((item) => item.value === 'dismissed' || item.value === 'ruled-out' || item.value === 'confirmed')
+      if (decisions.length === 0) {
+        decisions = asArray(state.hypotheses)
+          .filter((item) => item && typeof item === 'object')
+          .map((item) => {
+            const value = legacyDecisionValue(item)
+            if (!value) return null
+            return toDecision({
+              key: item.key,
+              clueId: item.id,
+              value,
+              at: item.feedbackAt || item.updatedAt || item.generatedAt || item.lastConfirmedAt || '',
+              titleSnapshot: itemText(item.title) || itemText(item.label) || '',
+              conditionSnapshot: itemText(item.condition) || '',
+            })
+          })
+          .filter(Boolean)
+      }
+      return decisions.sort((left, right) => String(right.at || '').localeCompare(String(left.at || '')))
+    }
+
+    /**
+     * Active clues sorted by priority. Uses `clues` when the backend provides
+     * it (even when empty) and otherwise derives them from legacy hypotheses.
+     * Decided directions never come back as active.
+     */
+    function deriveClues(memory, decisions) {
+      const state = memory && typeof memory === 'object' ? memory : {}
+      const decisionList = decisions === undefined ? normalizeDecisions(state) : asArray(decisions)
+      const decidedKeys = new Set()
+      const decidedIds = new Set()
+      for (const decision of decisionList) {
+        if (decision.key) decidedKeys.add(decision.key)
+        if (decision.clueId) decidedIds.add(decision.clueId)
+      }
+      const source = Array.isArray(state.clues) ? state.clues : asArray(state.hypotheses)
+      return source
+        .filter((item) => item && typeof item === 'object')
+        .filter((item) => !item.stage || item.stage === 'active')
+        .map(normalizeClue)
+        .filter((clue) => clue && !(clue.key && decidedKeys.has(clue.key)) && !decidedIds.has(clue.id))
+        .sort((left, right) => left.priority.rank - right.priority.rank
+          || String(right.lastConfirmedAt || '').localeCompare(String(left.lastConfirmedAt || '')))
     }
 
     function groupEventsByDate(events) {
@@ -1688,75 +1893,131 @@ window.__ModuleLoader__.load({
     }
 
     function HypothesisCard(props) {
-      const hypothesis = props.hypothesis || {}
-      const urgency = urgencyInfo(hypothesis.urgency)
-      const status = hypothesisStatusInfo(hypothesis.status)
-      const feedbackValue = hypothesisFeedbackValue(hypothesis)
+      const clue = normalizeClue(props.clue || props.hypothesis) || {
+        id: '', key: '', stage: 'active', title: '需要留意的健康线索', condition: '', priorityKey: '',
+        priority: cluePriorityInfo(''), confidence: '', summary: '', action: null,
+        supporting: [], contradicting: [], missingInfo: [], redFlags: [], whenToSeekCare: [], nextSteps: [],
+        source: '', firstSeenAt: '', lastConfirmedAt: '', generatedAt: '',
+      }
+      const [detailsOpen, setDetailsOpen] = useState(Boolean(props.defaultExpanded === true))
+      const [menuOpen, setMenuOpen] = useState(false)
+      const [reason, setReason] = useState('')
       const busy = props.busy === true
       const feedbackBusy = props.feedbackBusy || ''
-      const supporting = asArray(hypothesis.supporting)
-      const contradicting = asArray(hypothesis.contradicting)
-      const missingInfo = asArray(hypothesis.missingInfo).map(itemText).filter(Boolean)
-      const nextSteps = asArray(hypothesis.nextSteps).filter((step) => step !== null && step !== undefined && (typeof step !== 'object' || Object.keys(step).length > 0))
-      const cannotMiss = asArray(hypothesis.cannotMiss).map(itemText).filter(Boolean)
-      const whenToSeekCare = asArray(hypothesis.whenToSeekCare).map(itemText).filter(Boolean)
-      const cardBg = hypothesis.urgency === 'emergency' ? `color-mix(in srgb, ${C.err} 6%, ${C.layer})`
-        : hypothesis.urgency === 'urgent' ? `color-mix(in srgb, ${C.warn} 5%, ${C.layer})`
-          : C.layer
+      const priority = clue.priority
+      const action = clue.action
+      const detailId = 'hm-clue-detail-' + String(clue.id || clue.key || 'clue').replace(/[^a-zA-Z0-9_-]/g, '')
       const list = (items) => h('ul', { style: { margin: 0, paddingLeft: 18, fontSize: 12 } },
         items.map((item, index) => h('li', { key: String(index), style: { marginBottom: 2, wordBreak: 'break-word' } }, item)))
-      const careColor = hypothesis.urgency === 'emergency' ? C.err : C.warn
-      return h('div', {
-        style: { border: `1px solid ${C.border}`, borderLeft: `3px solid ${urgency.color}`, borderRadius: 10, background: cardBg, padding: '12px 14px', marginBottom: 12 },
-      },
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 6 } },
-          h(Chip, { tone: urgency.tone }, urgency.label),
-          h('strong', { style: { fontSize: 14, flex: '1 1 200px', minWidth: 0, wordBreak: 'break-word' } }, hypothesis.label || '可能的方向'),
-          h(Chip, { tone: status.tone }, status.label),
-          h(Chip, { tone: 'idle' }, `置信度：${confidenceLabel(hypothesis.confidence)}`)),
-        hypothesis.summary ? h('div', { style: { fontSize: 13, margin: '4px 0 2px', whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, hypothesis.summary) : null,
-        supporting.length > 0 ? h('div', { style: { marginTop: 8 } },
-          h('div', { style: { fontSize: 11, fontWeight: 600, color: C.sub, marginBottom: 2 } }, '支持证据'),
-          h(EvidenceItems, { items: supporting, color: C.ok })) : null,
-        contradicting.length > 0 ? h('div', { style: { marginTop: 8 } },
-          h('div', { style: { fontSize: 11, fontWeight: 600, color: C.sub, marginBottom: 2 } }, '反证 / 不一致的线索'),
-          h(EvidenceItems, { items: contradicting, color: C.warn })) : null,
-        missingInfo.length > 0 ? h('div', { style: { marginTop: 8 } },
-          h('div', { style: { fontSize: 11, fontWeight: 600, color: C.sub, marginBottom: 2 } }, '还缺少的信息'),
-          list(missingInfo)) : null,
-        nextSteps.length > 0 ? h('div', { style: { marginTop: 8 } },
-          h('div', { style: { fontSize: 11, fontWeight: 600, color: C.sub, marginBottom: 3 } }, '建议下一步'),
-          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
-            nextSteps.map((step, index) => {
-              if (typeof step === 'string') return h('div', { key: String(index), style: { fontSize: 12 } }, `· ${step}`)
-              const timeframe = itemText(step.timeframe)
-              return h('div', { key: String(index), style: { display: 'flex', alignItems: 'flex-start', gap: 6, flexWrap: 'wrap', fontSize: 12 } },
-                h(Chip, { tone: 'brand' }, nextStepTypeLabel(step.type)),
-                h('span', { style: { flex: '1 1 180px', minWidth: 0, wordBreak: 'break-word' } }, itemText(step) || '（未填写具体建议）'),
-                timeframe ? h('span', { style: { color: C.sub, fontSize: 11, whiteSpace: 'nowrap' } }, `时间：${timeframe}`) : null)
-            }))) : null,
-        cannotMiss.length > 0 ? h('div', { style: { marginTop: 8 } },
-          h('div', { style: { fontSize: 11, fontWeight: 600, color: C.err, marginBottom: 2 } }, '需要医生留意排除的情况（不能漏掉）'),
-          list(cannotMiss)) : null,
-        whenToSeekCare.length > 0 ? h('div', {
-          style: { marginTop: 8, border: `1px solid ${careColor}`, background: `color-mix(in srgb, ${careColor} 7%, transparent)`, borderRadius: 8, padding: '7px 9px' },
+      const submit = (value) => {
+        setMenuOpen(false)
+        props.onFeedback?.(clue, value, typeof reason === 'string' ? reason.trim() : '')
+        setReason('')
+      }
+      const pendingValue = (value) => Boolean(clue.id) && feedbackBusy === `${clue.id}:${value}`
+      const menuItems = [
+        { value: 'dismissed', label: '不像我的情况' },
+        { value: 'ruled-out', label: '已就医排除' },
+        { value: 'confirmed', label: '医生已确认' },
+      ]
+      const supporting = asArray(clue.supporting)
+      const contradicting = asArray(clue.contradicting)
+      const missingInfo = clue.missingInfo
+      const redFlags = clue.redFlags
+      const whenToSeekCare = clue.whenToSeekCare
+      const nextSteps = clue.nextSteps
+      const showRedFlags = redFlags.length > 0 || whenToSeekCare.length > 0
+      return h('article', {
+        'aria-label': `健康线索：${clue.title}`,
+        style: {
+          border: `1px solid ${C.border}`, borderLeft: `3px solid ${priority.color}`, borderRadius: 10,
+          background: priority.tone === 'err' ? `color-mix(in srgb, ${C.err} 4%, ${C.layer})` : C.layer,
+          padding: '11px 13px', marginBottom: 10,
         },
-          h('div', { style: { fontSize: 11, fontWeight: 600, color: C.text, marginBottom: 2 } }, '何时需要就医'),
-          list(whenToSeekCare)) : null,
-        h('div', { style: { marginTop: 10, paddingTop: 8, borderTop: `1px solid ${C.border}` } },
-          h('div', { style: { fontSize: 11, color: C.sub, marginBottom: 5 } }, '这个方向符合你的情况吗？可以反馈给医生看，也帮助后续评估调整：'),
-          h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
-            HYPOTHESIS_FEEDBACK.map((option) => {
-              const active = feedbackOptionActive(option.value, hypothesis, feedbackValue)
-              const pendingThis = feedbackBusy === `${hypothesis.id}:${option.value}`
-              return h(Button, {
-                key: option.value, small: true,
-                disabled: busy || Boolean(feedbackBusy),
-                style: active ? { borderColor: C.brand, color: C.brand, background: `color-mix(in srgb, ${C.brand} 10%, transparent)` } : {},
-                onClick: () => props.onFeedback?.(hypothesis, option.value),
-              }, pendingThis ? '提交中…' : `${active ? '✓ ' : ''}${option.label}`)
-            })),
-          feedbackValue ? h('div', { style: { color: C.sub, fontSize: 11, marginTop: 5 } }, `已反馈：${feedbackLabel(feedbackValue)}`) : null))
+      },
+        h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' } },
+          h('div', { style: { flex: '1 1 220px', minWidth: 0 } },
+            h('div', { style: { fontSize: 14, fontWeight: 650, lineHeight: 1.5, wordBreak: 'break-word' } }, clue.title),
+            clue.condition ? h('div', { style: { fontSize: 12.5, marginTop: 2, wordBreak: 'break-word' } },
+              h('span', { style: { color: C.sub } }, '可能需要排查：'),
+              h('span', { style: { color: C.text, fontWeight: 600 } }, clue.condition)) : null),
+          h(Chip, { tone: priority.tone }, priority.label)),
+        clue.summary ? h('div', { style: { fontSize: 12.5, marginTop: 6, lineHeight: 1.65, whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: C.text } }, clue.summary) : null,
+        action ? h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 6, flexWrap: 'wrap', fontSize: 12.5, marginTop: 7, paddingTop: 7, borderTop: `1px dashed ${C.border}` } },
+          h('span', { style: { color: C.sub, flexShrink: 0 } }, '下一步：'),
+          action.department || action.type ? h(Chip, { tone: 'brand' }, action.department || nextStepTypeLabel(action.type)) : null,
+          action.text ? h('span', { style: { flex: '1 1 180px', minWidth: 0, wordBreak: 'break-word' } }, action.text) : null,
+          action.timeframe ? h('span', { style: { color: C.sub, fontSize: 11, whiteSpace: 'nowrap' } }, `时间：${action.timeframe}`) : null) : null,
+        h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginTop: 9 } },
+          h(Button, {
+            small: true, onClick: () => setDetailsOpen((current) => !current),
+            'aria-expanded': detailsOpen ? 'true' : 'false', 'aria-controls': detailId,
+          }, detailsOpen ? '收起依据' : '查看依据'),
+          h('div', { style: { position: 'relative' } },
+            h(Button, {
+              small: true, onClick: () => setMenuOpen((current) => !current),
+              disabled: busy || Boolean(feedbackBusy),
+              'aria-expanded': menuOpen ? 'true' : 'false', 'aria-label': '驳回这条线索',
+            }, '驳回 ▾'),
+            menuOpen ? h('div', {
+              role: 'menu', 'aria-label': '驳回这条线索',
+              style: { position: 'absolute', right: 0, top: '100%', marginTop: 4, zIndex: 20, minWidth: 220, maxWidth: 'min(280px, 80vw)', border: `1px solid ${C.border2}`, borderRadius: 9, background: C.layer, boxShadow: C.elevationProminent, padding: 6 },
+            },
+              h('div', { style: { fontSize: 11, color: C.sub, padding: '2px 6px 5px', lineHeight: 1.55 } }, '选择后这条线索会收起，之后可在页面底部恢复。'),
+              menuItems.map((option) => {
+                const pendingThis = pendingValue(option.value)
+                return h('button', {
+                  key: option.value, type: 'button', role: 'menuitem',
+                  disabled: busy || Boolean(feedbackBusy), onClick: () => submit(option.value),
+                  style: Object.assign({}, S.btn('default'), S.btnSmall, {
+                    width: '100%', justifyContent: 'flex-start', textAlign: 'left', marginBottom: 3,
+                    opacity: busy || Boolean(feedbackBusy) ? 0.55 : 1, cursor: busy || Boolean(feedbackBusy) ? 'default' : 'pointer',
+                  }),
+                }, pendingThis ? '提交中…' : option.label)
+              }),
+              h('input', {
+                className: 'hm-input', type: 'text', value: reason,
+                placeholder: '可选：补充一句说明', 'aria-label': '驳回说明（可选）',
+                style: Object.assign({}, S.input, { marginTop: 3, fontSize: 11 }),
+                onChange: (event) => setReason(event.target.value),
+              })) : null)),
+        h('div', {
+          id: detailId,
+          style: { marginTop: detailsOpen ? 9 : 0, paddingTop: detailsOpen ? 9 : 0, borderTop: detailsOpen ? `1px dashed ${C.border2}` : 'none' },
+        },
+          detailsOpen ? h('div', null,
+            h('div', { style: { marginBottom: 7 } },
+              h('div', { style: { fontSize: 11, fontWeight: 600, color: C.sub, marginBottom: 2 } }, `支持证据（${supporting.length}）`),
+              supporting.length > 0 ? h(EvidenceItems, { items: supporting, color: C.ok }) : h('div', { style: { fontSize: 11.5, color: C.sub } }, '暂未列出支持证据。')),
+            h('div', { style: { marginBottom: 7 } },
+              h('div', { style: { fontSize: 11, fontWeight: 600, color: C.sub, marginBottom: 2 } }, `相反证据（${contradicting.length}）`),
+              contradicting.length > 0 ? h(EvidenceItems, { items: contradicting, color: C.warn }) : h('div', { style: { fontSize: 11.5, color: C.sub } }, '暂未列出相反证据。')),
+            missingInfo.length > 0 ? h('div', { style: { marginBottom: 7 } },
+              h('div', { style: { fontSize: 11, fontWeight: 600, color: C.sub, marginBottom: 2 } }, '还没确定的信息'),
+              list(missingInfo)) : null,
+            showRedFlags ? h('div', { style: { marginBottom: 7, border: `1px solid color-mix(in srgb, ${C.warn} 35%, transparent)`, background: `color-mix(in srgb, ${C.warn} 6%, transparent)`, borderRadius: 8, padding: '7px 9px' } },
+              h('div', { style: { fontSize: 11, fontWeight: 600, color: C.warn, marginBottom: 2 } }, '需要警惕的表现（红旗症状）'),
+              redFlags.length > 0 ? list(redFlags) : null,
+              whenToSeekCare.length > 0 ? h('div', { style: { marginTop: redFlags.length > 0 ? 5 : 0 } },
+                h('div', { style: { fontSize: 11, fontWeight: 600, color: C.sub, marginBottom: 2 } }, '何时需要就医'),
+                list(whenToSeekCare)) : null) : null,
+            nextSteps.length > 0 ? h('div', { style: { marginBottom: 7 } },
+              h('div', { style: { fontSize: 11, fontWeight: 600, color: C.sub, marginBottom: 2 } }, '更完整的下一步'),
+              h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+                nextSteps.map((step, index) => {
+                  if (typeof step === 'string') return h('div', { key: String(index), style: { fontSize: 12 } }, `· ${step}`)
+                  const timeframe = itemText(step.timeframe)
+                  return h('div', { key: String(index), style: { display: 'flex', alignItems: 'flex-start', gap: 6, flexWrap: 'wrap', fontSize: 12 } },
+                    h(Chip, { tone: 'brand' }, nextStepTypeLabel(step.type)),
+                    h('span', { style: { flex: '1 1 160px', minWidth: 0, wordBreak: 'break-word' } }, itemText(step) || '（未填写具体建议）'),
+                    timeframe ? h('span', { style: { color: C.sub, fontSize: 11, whiteSpace: 'nowrap' } }, `时间：${timeframe}`) : null)
+                }))) : null,
+            h('div', { style: { fontSize: 11, color: C.sub, borderTop: `1px solid ${C.border}`, paddingTop: 6, display: 'flex', flexWrap: 'wrap', gap: '2px 12px', lineHeight: 1.6 } },
+              h('span', null, `依据充分程度：${confidenceLabel(clue.confidence)}`),
+              clue.lastConfirmedAt ? h('span', null, `评估时间：${formatStamp(clue.lastConfirmedAt)}`) : null,
+              clue.firstSeenAt ? h('span', null, `首次出现：${formatStamp(clue.firstSeenAt)}`) : null,
+              clue.source ? h('span', null, `线索来源：${clueSourceLabel(clue.source)}`) : null,
+              props.modelText ? h('span', null, `模型：${props.modelText}`) : null)) : null))
     }
 
     function HypothesesTab(props) {
@@ -1765,6 +2026,7 @@ window.__ModuleLoader__.load({
       const [feedbackBusy, setFeedbackBusy] = useState('')
       const [error, setError] = useState('')
       const [feedbackError, setFeedbackError] = useState('')
+      const [historyOpen, setHistoryOpen] = useState('')
       const aliveRef = useRef(true)
       const busyRef = useRef(false)
       const feedbackBusyRef = useRef('')
@@ -1792,23 +2054,27 @@ window.__ModuleLoader__.load({
           const state = await api('hypotheses.refresh', { personId: props.personId })
           if (!aliveRef.current) return
           await applyState(state)
-          if (aliveRef.current) props.showNotice?.('ok', '已重新评估可能的方向')
+          if (aliveRef.current) props.showNotice?.('ok', '已更新健康线索')
         } catch (failure) {
           if (!aliveRef.current) return
           const message = failure && failure.message ? failure.message : String(failure)
-          setError(`重新评估失败：${message}`)
-          props.showNotice?.('err', `重新评估失败：${message}`)
+          setError(`更新失败：${message}`)
+          props.showNotice?.('err', `更新失败：${message}`)
         } finally {
           busyRef.current = false
           if (aliveRef.current) setBusy(false)
         }
       }
 
-      const sendFeedback = async (hypothesis, value) => {
+      const sendFeedback = async (target, value, reason) => {
         if (feedbackBusyRef.current || busyRef.current) return
-        const id = hypothesis && hypothesis.id ? String(hypothesis.id) : ''
+        const id = typeof target === 'string'
+          ? target
+          : target && (target.id || target.clueId || target.key)
+            ? String(target.id || target.clueId || target.key)
+            : ''
         if (!id) {
-          setFeedbackError('这条假设缺少标识，暂时无法提交反馈')
+          setFeedbackError('这条线索缺少标识，暂时无法提交决定')
           return
         }
         const token = `${id}:${value}`
@@ -1816,7 +2082,10 @@ window.__ModuleLoader__.load({
         setFeedbackBusy(token)
         setFeedbackError('')
         try {
-          const state = await api('hypotheses.feedback', { personId: props.personId, hypothesisId: id, feedback: value })
+          const payload = { personId: props.personId, hypothesisId: id, feedback: value }
+          const note = typeof reason === 'string' ? reason.trim() : ''
+          if (note) payload.reason = note
+          const state = await api('hypotheses.feedback', payload)
           if (!aliveRef.current) return
           await applyState(state)
           if (aliveRef.current) props.showNotice?.('ok', feedbackNoticeText(value))
@@ -1835,8 +2104,8 @@ window.__ModuleLoader__.load({
         return h('div', { style: S.card },
           props.memoryError
             ? h('div', null,
-              h('div', { role: 'alert', style: { color: C.err, fontSize: 13, marginBottom: 8, whiteSpace: 'pre-wrap' } }, `无法加载可能的问题：${props.memoryError}`),
-              h('div', { style: Object.assign({}, S.muted, { marginBottom: 10 }) }, '可能的问题依赖长期记忆与后台评估服务；请确认插件服务已更新并正在运行后重试。'),
+              h('div', { role: 'alert', style: { color: C.err, fontSize: 13, marginBottom: 8, whiteSpace: 'pre-wrap' } }, `无法加载健康线索：${props.memoryError}`),
+              h('div', { style: Object.assign({}, S.muted, { marginBottom: 10 }) }, '健康线索依赖长期记忆与后台评估服务；请确认插件服务已更新并正在运行后重试。'),
               h(Button, { onClick: () => { void props.onRefresh?.() } }, '重新加载'))
             : h('div', { style: S.muted }, '正在加载评估结果…'))
       }
@@ -1844,33 +2113,90 @@ window.__ModuleLoader__.load({
       const analysis = memory.analysis && typeof memory.analysis === 'object' ? memory.analysis : {}
       const status = typeof analysis.status === 'string' ? analysis.status : 'idle'
       const autoBusy = status === 'pending' || status === 'running'
-      const hypotheses = sortHypotheses(memory.hypotheses)
+      const decisions = normalizeDecisions(memory)
+      const clues = deriveClues(memory, decisions)
       const alerts = asArray(memory.alerts).filter((alert) => alert && typeof alert === 'object')
-      const summary = typeof memory.summary === 'string' ? memory.summary.trim() : ''
-      const questions = asArray(memory.questions).map(itemText).filter(Boolean)
       const updatedAt = formatStamp(analysis.updatedAt)
       const modelText = typeof analysis.model === 'string' ? analysis.model
         : analysis.model && typeof analysis.model === 'object' ? String(analysis.model.model || analysis.model.name || '') : ''
       const analysisError = analysis.error ? itemText(analysis.error) : ''
-      const statusText = status === 'pending' ? '已收到新记录，正在排队评估可能的方向…'
-        : status === 'running' ? '正在结合长期记忆评估可能的方向…（可能需要几秒到数十秒，完成后页面会自动更新）'
-          : status === 'error' ? '本次评估未完成'
-            : status === 'done' ? '评估已完成'
-              : '尚未评估'
-      const statusColor = autoBusy ? C.brand : status === 'error' ? C.err : C.sub
+      const autoBusyText = status === 'pending' ? '已收到新记录，正在排队更新线索…'
+        : '正在结合长期记忆更新线索…（完成后会自动刷新）'
       const deepState = props.deepState && typeof props.deepState === 'object' ? props.deepState : null
       const deepActive = Boolean(deepState && deepState.active)
       const deepStarting = props.deepStarting === true
       const nudgeDismissed = Boolean(props.deepNudgeSig && props.deepDismissedSig === props.deepNudgeSig)
+      const historyGroups = [
+        { key: 'closed', title: '已驳回 / 已就医排除', items: decisions.filter((item) => item.value !== 'confirmed') },
+        { key: 'confirmed', title: '已确认，按医嘱管理', items: decisions.filter((item) => item.value === 'confirmed') },
+      ]
+      const historySection = (group) => {
+        const open = historyOpen === group.key && group.items.length > 0
+        const toggle = () => {
+          if (group.items.length === 0) return
+          setHistoryOpen((current) => (current === group.key ? '' : group.key))
+        }
+        return h('div', { key: group.key, style: { marginBottom: 4 } },
+          h('button', {
+            type: 'button', 'aria-expanded': open ? 'true' : 'false', disabled: group.items.length === 0, onClick: toggle,
+            style: {
+              display: 'flex', alignItems: 'center', gap: 6, width: '100%', textAlign: 'left', border: 'none', background: 'transparent',
+              color: group.items.length === 0 ? C.sub : C.text, font: 'inherit', fontSize: 12.5, padding: '5px 2px',
+              cursor: group.items.length === 0 ? 'default' : 'pointer',
+            },
+          }, h('span', { 'aria-hidden': true, style: { display: 'inline-block', width: 10, color: C.sub } }, open ? '▾' : '▸'), `${group.title} (${group.items.length})`),
+          open ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, margin: '4px 0 6px' } },
+            group.items.map((decision) => {
+              const id = decision.clueId || decision.key
+              const pending = Boolean(id) && feedbackBusy === `${id}:restore`
+              const displayTitle = decision.titleSnapshot || decision.conditionSnapshot || decision.key || '这条线索'
+              return h('div', { key: `${decision.key || decision.clueId || ''}:${group.key}:${decision.at || ''}`, style: { border: `1px solid ${C.border}`, borderRadius: 8, background: C.layer, padding: '8px 10px' } },
+                h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 8, flexWrap: 'wrap' } },
+                  h('div', { style: { flex: '1 1 180px', minWidth: 0 } },
+                    h('div', { style: { fontSize: 12.5, fontWeight: 600, wordBreak: 'break-word' } }, displayTitle),
+                    h('div', { style: { color: C.sub, fontSize: 11, marginTop: 2, display: 'flex', gap: 6, flexWrap: 'wrap' } },
+                      h('span', null, clueDecisionLabel(decision.value)),
+                      decision.at ? h('span', null, formatStamp(decision.at)) : null)),
+                  h(Button, { small: true, disabled: busy || Boolean(feedbackBusy), onClick: () => { void sendFeedback({ id }, 'restore') } }, pending ? '恢复中…' : '恢复')),
+                decision.reason ? h('div', { style: { color: C.sub, fontSize: 11.5, marginTop: 3, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, `备注：${decision.reason}`) : null)
+            })) : null)
+      }
       return h('div', null,
         props.globalAlerts ? null : h(AlertsBanner, { alerts }),
-        h('div', { style: { border: `1px solid ${C.border2}`, borderLeft: `3px solid ${C.warn}`, borderRadius: 10, background: C.layer, padding: '10px 12px', marginBottom: 12, fontSize: 12, color: C.sub } },
-          h('strong', { style: { color: C.text } }, '这不是诊断。'),
-          '「可能的问题」根据你记录的长期记忆、规则与模型给出健康管理参考方向，不能替代医生面诊，也不能作为自行用药、停药或调整剂量的依据。',
-          h('span', { style: { color: C.text, fontWeight: 600 } }, '如出现胸痛、呼吸困难、意识改变、严重过敏等紧急情况，请立即联系急救（如 120）或前往急诊。')),
+        h('div', { style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 4 } },
+          h('div', { style: { minWidth: 0 } },
+            h('h2', { style: { margin: 0, fontSize: 17, fontWeight: 650 } }, '健康线索'),
+            h('div', { style: { color: C.sub, fontSize: 11.5, marginTop: 2, lineHeight: 1.6 } },
+              '这是健康线索，不是诊断。如出现胸痛、呼吸困难、意识改变、严重过敏等紧急情况，请立即联系急救（如 120）或前往急诊。')),
+          h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' } },
+            h(Button, { small: true, onClick: () => { void refresh() }, disabled: busy }, busy ? '更新中…' : '更新线索'),
+            h(Button, {
+              small: true, disabled: deepStarting, onClick: () => props.onDeepStart?.(false),
+              title: deepActive ? '查看正在进行的深度分析' : deepState && deepState.available === false ? (deepState.unavailableReason || '当前无法使用深度分析') : '用只读 Agent 复核完整资料',
+            }, h(DeepIcon, { name: 'sparkle', size: 12 }), deepStarting ? '启动中…' : deepActive ? '复核中…' : '深入复核'))),
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 11.5, color: C.sub, marginBottom: 10 } },
+          h('span', null, updatedAt ? `上次评估：${updatedAt}` : '尚未评估'),
+          autoBusy ? h('span', { role: 'status', 'aria-live': 'polite', style: { color: C.brand, fontWeight: 600 } }, autoBusyText) : null),
+        status === 'error' ? h('div', { role: 'status', style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', border: `1px solid color-mix(in srgb, ${C.err} 35%, transparent)`, background: `color-mix(in srgb, ${C.err} 6%, transparent)`, borderRadius: 8, padding: '6px 9px', fontSize: 12, marginBottom: 10 } },
+          h('span', { style: { flex: '1 1 180px', color: C.text, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } },
+            `本次评估未完成：${analysisError || '模型或后台评估暂时不可用；已有线索不受影响。'}`),
+          h(Button, { small: true, onClick: () => { void refresh() }, disabled: busy }, busy ? '更新中…' : '重试')) : null,
         props.memoryError ? h('div', { style: Object.assign({}, S.warnBox, { borderColor: C.warn, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }) },
           h('span', { style: { flex: '1 1 200px' } }, `刷新失败：${props.memoryError}。当前显示的是上次加载的结果。`),
           h(Button, { small: true, onClick: () => { void props.onRefresh?.() } }, '重新加载')) : null,
+        error ? h('div', { role: 'alert', style: { color: C.err, fontSize: 12, marginBottom: 8, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+          h('span', { style: { whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, error),
+          h(Button, { small: true, onClick: () => { void refresh() }, disabled: busy }, '重试')) : null,
+        feedbackError ? h('div', { role: 'alert', style: { color: C.err, fontSize: 12, marginBottom: 8, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, `反馈提交失败：${feedbackError}`) : null,
+        clues.length === 0
+          ? h('div', { style: S.card },
+            h('div', { style: { fontSize: 13, marginBottom: 4 } }, '目前没有需要特别留意的线索。'),
+            h('div', { style: S.muted }, '继续记录，有新的依据会自动更新。'))
+          : clues.map((clue, index) => h(HypothesisCard, {
+            key: clue.id || `clue-${index}`,
+            clue, modelText, busy, feedbackBusy,
+            onFeedback: (item, value, reason) => { void sendFeedback(item, value, reason) },
+          })),
         deepState ? h(DeepUpgradeNudge, {
           suggestion: deepState.suggestion, latest: deepState.latest, active: deepState.active,
           available: deepState.available !== false, busy: deepStarting, dismissed: nudgeDismissed,
@@ -1878,54 +2204,8 @@ window.__ModuleLoader__.load({
           onStart: () => props.onDeepStart?.(true),
           onDismiss: () => { if (typeof props.onDeepDismiss === 'function' && props.deepNudgeSig) props.onDeepDismiss(props.deepNudgeSig) },
         }) : null,
-        h('div', { style: S.card },
-          h('div', { style: S.cardHead },
-            h('div', { style: S.cardTitle }, '可能的问题（风险假设）'),
-            h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' } },
-              h(Button, { small: true, kind: 'primary', onClick: () => { void refresh() }, disabled: busy }, busy ? '正在评估…' : '重新评估'),
-              h(Button, {
-                small: true, disabled: deepStarting, onClick: () => props.onDeepStart?.(false),
-                title: deepActive ? '查看正在进行的深度分析' : deepState && deepState.available === false ? (deepState.unavailableReason || '当前无法使用深度分析') : '用只读 Agent 复核完整资料',
-              }, h(DeepIcon, { name: 'sparkle', size: 12 }), deepStarting ? '启动中…' : deepActive ? '分析中…' : '深度分析'))),
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12, marginBottom: 6 } },
-            autoBusy ? h('span', { 'aria-hidden': true, style: { width: 8, height: 8, borderRadius: 8, background: C.brand, display: 'inline-block' } }) : null,
-            h('span', { style: { color: statusColor, fontWeight: autoBusy || status === 'error' ? 600 : 400 } }, statusText),
-            updatedAt ? h('span', { style: S.muted }, `最近评估：${updatedAt}`) : null,
-            modelText ? h('span', { style: S.muted }, `模型：${modelText}`) : null),
-          status === 'error' ? h('div', { style: Object.assign({}, S.warnBox, { borderColor: C.err, background: `color-mix(in srgb, ${C.err} 8%, transparent)` }) },
-            h('div', { style: { color: C.err, fontWeight: 600, marginBottom: 2 } }, '评估暂未完成'),
-            h('div', { style: { whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, analysisError || '模型或后台评估暂时不可用；规则预警与已有结果不受影响。'),
-            h('div', { style: { color: C.sub, fontSize: 11, marginTop: 4 } }, '可以稍后点击右上角「重新评估」重试；如有持续或加重的不适，请直接就医，不要等待评估。')) : null,
-          error ? h('div', { role: 'alert', style: { color: C.err, fontSize: 12, marginTop: 6, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, error) : null,
-          autoBusy ? h('div', { style: { color: C.sub, fontSize: 11, marginTop: 4 } }, '评估完成后页面会自动刷新；如果等了很久仍停在评估中，可以点击「重新评估」。') : null),
-        summary || questions.length > 0 ? h('div', { style: S.card },
-          summary ? h('div', null,
-            h('div', { style: { fontSize: 12, fontWeight: 600, color: C.sub, marginBottom: 4 } }, status === 'done' ? '本次评估摘要' : '最近一次评估摘要'),
-            h('div', { style: { fontSize: 13, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, summary)) : null,
-          questions.length > 0 ? h('div', { style: { marginTop: summary ? 10 : 0 } },
-            h('div', { style: { fontSize: 12, fontWeight: 600, color: C.sub, marginBottom: 4 } }, '可以补充或与医生讨论的问题'),
-            h('ul', { style: { margin: 0, paddingLeft: 18, fontSize: 12 } },
-              questions.map((question, index) => h('li', { key: String(index), style: { marginBottom: 2, wordBreak: 'break-word' } }, question))),
-            h('div', { style: { color: C.sub, fontSize: 11, marginTop: 4 } }, '在「长期记忆」里补充这些信息后再重新评估，结果会更有参考价值。')) : null) : null,
-        feedbackError ? h('div', { role: 'alert', style: { color: C.err, fontSize: 12, marginBottom: 8, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, `反馈提交失败：${feedbackError}`) : null,
-        h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 8 } },
-          h('div', { style: { fontSize: 14, fontWeight: 600 } }, `可能的方向（${hypotheses.length}）`),
-          h('div', { style: S.muted }, autoBusy ? '评估更新中，以下为已有结果（如有）' : hypotheses.length > 1 ? '按紧急程度排序，仅供与医生沟通时参考' : '仅供与医生沟通时参考')),
-        hypotheses.length === 0
-          ? h('div', { style: S.card },
-            h('div', { style: { fontSize: 13, marginBottom: 4 } },
-              status === 'done' ? '暂未评估出风险。'
-                : autoBusy ? '正在评估，完成后会在这里列出可能的方向与依据。'
-                  : status === 'error' ? '本次评估没有完成，暂时没有新的可能方向；可以点击「重新评估」重试。'
-                    : '还没有可展示的评估结果。'),
-            h('div', { style: S.muted }, '继续记录症状、用药、检查结果和医生意见，保存后会自动重新评估；如有持续或加重的不适，请及时就医，不要等待评估结果。'))
-          : hypotheses.map((hypothesis, index) => h(HypothesisCard, {
-            key: hypothesis.id || `hypothesis-${index}`,
-            hypothesis, busy, feedbackBusy,
-            onFeedback: (item, value) => { void sendFeedback(item, value) },
-          })),
-        h('div', { style: { color: C.sub, fontSize: 11, marginTop: 4 } },
-          '以上「可能的方向」是风险假设，不是诊断，也不代表一定存在某种疾病；请以医生面诊和检查结果为准。'))
+        h('div', { style: { marginTop: 6, borderTop: `1px solid ${C.border}`, paddingTop: 8 } },
+          historyGroups.map(historySection)))
     }
 
     // ------------------------------------------------------------ memory tab
@@ -2023,7 +2303,7 @@ window.__ModuleLoader__.load({
         }
       }
       return h(Modal, { title: '编辑记忆', onClose: props.onClose, width: 700 },
-        h('div', { style: Object.assign({}, S.muted, { marginBottom: 8 }) }, '修改后会重新抽取实体与测量值，并触发「可能的问题」重新评估。'),
+        h('div', { style: Object.assign({}, S.muted, { marginBottom: 8 }) }, '修改后会重新抽取实体与测量值，并触发「健康线索」重新评估。'),
         h(Field, { label: '内容' }, h('textarea', {
           className: 'hm-input',
           style: Object.assign({}, S.input, { minHeight: 130, resize: 'vertical', lineHeight: 1.6 }),
@@ -3852,7 +4132,6 @@ window.__ModuleLoader__.load({
       const counts = {}
       for (const group of DEEP_URGENCY) counts[group.key] = 0
       hypotheses.forEach((hypothesis) => { counts[deepUrgencyInfo(hypothesis.urgency).key] += 1 })
-      const activeGroup = props && props.groupFilter && counts[props.groupFilter] > 0 ? props.groupFilter : ''
       const levelColor = deepLevelColor(level)
       const summaryText = result.summary || advice.summary || '本次结果没有提供摘要。'
       const finishedStamp = formatStamp(view.finishedAt || view.createdAt)
@@ -3900,7 +4179,6 @@ window.__ModuleLoader__.load({
             warnings.length > 0 ? h(Chip, { tone: 'warn' }, warnings.length + ' 条提示') : null),
         })
       }
-      const toggleGroup = (key) => { if (props && typeof props.onToggleGroup === 'function') props.onToggleGroup(key) }
       return h('div', {
         role: 'region', 'aria-label': '结论摘要',
         style: Object.assign({}, DS.card, {
@@ -3921,8 +4199,8 @@ window.__ModuleLoader__.load({
             h('span', { style: { fontSize: 10.5, color: C.sub } }, fact.label),
             h('div', { style: { fontSize: 13, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 } }, fact.node)))) : null,
         h('div', { style: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', fontSize: 10.5, color: C.sub, marginBottom: 5 } },
-          h('span', null, '风险分层（按假设紧急度）'),
-          h('span', null, activeGroup ? '已筛选：' + deepUrgencyInfo(activeGroup).label : '点击分组可筛选下方假设')),
+          h('span', null, '风险分层（按本次复核的假设紧急度）'),
+          h('span', null, '各假设施加的线索已并入「健康线索」主列表')),
         h('div', {
           role: 'img',
           'aria-label': '风险分层：' + DEEP_URGENCY.map((group) => group.label + ' ' + counts[group.key]).join('，'),
@@ -3936,24 +4214,10 @@ window.__ModuleLoader__.load({
               background: counts[group.key] > 0 ? group.color : C.border2, opacity: counts[group.key] > 0 ? 1 : 0.5,
             },
           }))),
-        h('div', { role: 'group', 'aria-label': '按紧急度筛选下方风险假设', style: { display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 7, alignItems: 'center' } },
-          DEEP_URGENCY.map((group) => {
-            const count = counts[group.key]
-            const active = activeGroup === group.key
-            return h('button', {
-              key: group.key, type: 'button', className: 'hm-deep-focusable', 'aria-pressed': active ? 'true' : 'false', disabled: count === 0,
-              title: count === 0 ? group.label + '：0 条' : '筛选 ' + group.label + '（' + count + ' 条）',
-              onClick: () => { if (count > 0) toggleGroup(group.key) },
-              style: {
-                display: 'inline-flex', alignItems: 'center', gap: 5, padding: '2px 9px', borderRadius: 999, fontSize: 11, lineHeight: 1.7, fontFamily: 'inherit',
-                cursor: count > 0 ? 'pointer' : 'default', opacity: active ? 1 : count > 0 ? 0.92 : 0.5,
-                color: count > 0 ? C.text : C.sub,
-                background: active ? deepWithAlpha(group.color, 12) : C.layer2,
-                border: '1px solid ' + (active ? deepWithAlpha(group.color, 36) : 'transparent'),
-              },
-            }, h('span', { 'aria-hidden': true, style: { width: 6, height: 6, borderRadius: '50%', background: group.color, flexShrink: 0 } }), group.label + ' ' + count)
-          }),
-          activeGroup ? h('button', { type: 'button', className: 'hm-deep-focusable', onClick: () => { if (props && typeof props.onClearGroup === 'function') props.onClearGroup() }, style: Object.assign({}, DS.linkBtn, { marginLeft: 2 }) }, '清除筛选') : null),
+        h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 7, alignItems: 'center', fontSize: 11, color: C.sub } },
+          DEEP_URGENCY.map((group) => h('span', { key: group.key, style: { display: 'inline-flex', alignItems: 'center', gap: 4 } },
+            h('span', { 'aria-hidden': true, style: { width: 6, height: 6, borderRadius: '50%', background: group.color, flexShrink: 0 } }),
+            group.label + ' ' + counts[group.key]))),
         h(DeepSafetyNote))
     }
 
@@ -4650,137 +4914,6 @@ window.__ModuleLoader__.load({
         }))
     }
 
-    function DeepHypothesisCard(props) {
-      const hypothesis = props && props.hypothesis && typeof props.hypothesis === 'object' ? props.hypothesis : {}
-      const urgency = deepUrgencyInfo(hypothesis.urgency)
-      const [expanded, setExpanded] = useState(Boolean(props && props.defaultExpanded === true))
-      const ctx = props && props.ctx ? props.ctx : null
-      const supporting = asArray(hypothesis.supporting).filter((ref) => ref && typeof ref === 'object')
-      const contradicting = asArray(hypothesis.contradicting).filter((ref) => ref && typeof ref === 'object')
-      const missingInfo = asArray(hypothesis.missingInfo).map(itemText).filter(Boolean)
-      const nextSteps = asArray(hypothesis.nextSteps).filter((step) => step !== null && step !== undefined && (typeof step !== 'object' || Object.keys(step).length > 0))
-      const cannotMiss = asArray(hypothesis.cannotMiss).map(itemText).filter(Boolean)
-      const whenToSeekCare = asArray(hypothesis.whenToSeekCare).map(itemText).filter(Boolean)
-      const hid = hypothesis.__hid || (props && props.hid) || 'H'
-      const viewKey = String(props && props.viewId || 'view').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24)
-      const detailId = 'hm-deep-hyp-' + viewKey + '-' + String(hid).replace(/[^a-zA-Z0-9_-]/g, '')
-      const careColor = hypothesis.urgency === 'emergency' ? C.err : C.warn
-      const reduced = deepReducedMotion()
-      const bulletList = (items) => h('ul', { style: { margin: 0, paddingLeft: 18, fontSize: 12 } },
-        items.map((item, index) => h('li', { key: String(index), style: { marginBottom: 2, wordBreak: 'break-word' } }, item)))
-      const sectionTitle = (text, color) => h('div', { style: { fontSize: 11, fontWeight: 650, color: color || C.sub, marginBottom: 3 } }, text)
-      const evidenceRow = (ref, relation, index) => {
-        const eventId = String(ref.eventId || ref.id || '')
-        const item = ctx && eventId ? ctx.byId.get(eventId) : null
-        const date = ref.date ? String(ref.date) : (item && item.date) || ''
-        const label = ref.label ? String(ref.label) : (item && item.label) || ''
-        const kind = ref.kind || (item && item.kind) || ''
-        const quote = ref.quote ? String(ref.quote) : (item && item.quotes && item.quotes[0]) || ''
-        const relationColor = relation === 'contradict' ? C.warn : C.ok
-        const relationLabel = relation === 'contradict' ? '反证' : '支持'
-        const body = h(React.Fragment, null,
-          h('span', { 'aria-hidden': true, style: { color: relationColor, flexShrink: 0, marginTop: 2 } }, h(DeepIcon, { name: 'quote', size: 12 })),
-          h('span', { style: { minWidth: 0, flex: 1 } },
-            h('span', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', color: C.sub, fontSize: 11, marginBottom: 1, lineHeight: 1.5 } },
-              h('span', { style: { color: relationColor, fontWeight: 600 } }, relationLabel),
-              date ? h('span', null, date) : null,
-              kind ? h('span', null, evidenceKindLabel(kind)) : null,
-              label ? h('span', { style: { color: C.text } }, label) : null),
-            quote ? h('span', { style: { display: 'block', fontSize: 12, lineHeight: 1.6, color: C.text, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, '“' + quote + '”') : null))
-        const rowStyle = { display: 'flex', alignItems: 'flex-start', gap: 7, width: '100%', textAlign: 'left', boxSizing: 'border-box', border: '1px solid ' + C.border, background: C.layer2, borderRadius: 7, padding: '5px 7px', marginBottom: 4, color: C.text, fontFamily: 'inherit', fontSize: 12 }
-        if (eventId && typeof props.onSelectEvidence === 'function') {
-          return h('button', {
-            key: relation + '-' + (eventId || index) + '-' + index, type: 'button', className: 'hm-deep-focusable', title: '在证据详情中查看这条引用',
-            onClick: () => props.onSelectEvidence(eventId), style: Object.assign({ cursor: 'pointer' }, rowStyle),
-          }, body)
-        }
-        return h('div', { key: relation + '-' + (eventId || index) + '-' + index, style: Object.assign({ cursor: 'default' }, rowStyle) }, body)
-      }
-      const stepRows = nextSteps.map((step, index) => {
-        if (typeof step === 'string') return h('div', { key: String(index), style: { fontSize: 12, marginBottom: 3 } }, '· ' + step)
-        const timeframe = itemText(step.timeframe)
-        return h('div', { key: String(index), style: { display: 'flex', alignItems: 'flex-start', gap: 6, flexWrap: 'wrap', fontSize: 12, marginBottom: 4 } },
-          h(Chip, { tone: 'brand' }, nextStepTypeLabel(step.type)),
-          h('span', { style: { flex: '1 1 160px', minWidth: 0, wordBreak: 'break-word' } }, itemText(step) || '（未填写具体建议）'),
-          timeframe ? h('span', { style: { color: C.sub, fontSize: 11, whiteSpace: 'nowrap' } }, '时间：' + timeframe) : null)
-      })
-      return h('article', {
-        'aria-label': hid + ' ' + (hypothesis.label || '风险假设'),
-        style: {
-          border: '1px solid ' + C.border, borderLeft: '3px solid ' + urgency.color, borderRadius: 11, padding: '12px 13px', marginBottom: 9,
-          background: hypothesis.urgency === 'emergency' ? 'color-mix(in srgb, ' + C.err + ' 5%, ' + C.layer + ')' : hypothesis.urgency === 'urgent' ? 'color-mix(in srgb, ' + C.warn + ' 4%, ' + C.layer + ')' : C.layer,
-        },
-      },
-        h('div', { style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' } },
-          h('h3', { style: { margin: 0, fontSize: 13.5, fontWeight: 650, lineHeight: 1.45, flex: '1 1 220px', minWidth: 0, wordBreak: 'break-word' } },
-            h('span', { style: { color: C.sub, fontWeight: 600, marginRight: 6, fontSize: 11.5 } }, hid + ' · '),
-            hypothesis.label || '可能的方向'),
-          h('div', { style: DS.wrap },
-            h(Chip, { tone: urgency.tone }, urgency.label),
-            h(Chip, { tone: 'idle' }, '置信度：' + confidenceLabel(hypothesis.confidence)))),
-        hypothesis.summary ? h('div', { style: { margin: '6px 0 7px', fontSize: 12.5, lineHeight: 1.68, whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: 'color-mix(in srgb, ' + C.text + ' 90%, ' + C.sub + ')' } }, hypothesis.summary) : null,
-        h('div', { style: DS.wrap },
-          h(Chip, { tone: 'ok' }, '支持 ' + supporting.length),
-          h(Chip, { tone: 'warn' }, '反证 ' + contradicting.length),
-          h(Chip, { tone: 'idle' }, '缺失信息 ' + missingInfo.length),
-          nextSteps.length > 0 ? h(Chip, { tone: 'idle' }, '下一步 ' + nextSteps.length + ' 项') : null),
-        h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 8, flexWrap: 'wrap' } },
-          h('span', { style: DS.tiny }, '只读结果 · 不在此提交反馈'),
-          h(Button, {
-            small: true, onClick: () => setExpanded((current) => !current), 'aria-expanded': expanded ? 'true' : 'false', 'aria-controls': detailId,
-            style: expanded ? { background: deepWithAlpha(C.brand, 8), borderColor: deepWithAlpha(C.brand, 30), color: C.brand } : {},
-          }, expanded ? '收起依据与下一步' : '展开依据与下一步', h(DeepIcon, { name: expanded ? 'chevronDown' : 'chevronRight', size: 12 }))),
-        h('div', {
-          id: detailId,
-          style: { marginTop: expanded ? 10 : 0, paddingTop: expanded ? 9 : 0, borderTop: expanded ? '1px dashed ' + C.border2 : 'none' },
-        },
-          expanded ? h('div', null,
-            h('div', { style: { marginBottom: 8 } },
-              sectionTitle('支持证据'),
-              supporting.length > 0 ? supporting.map((ref, index) => evidenceRow(ref, 'support', index)) : h('div', { style: DS.tiny }, '未列出支持证据。')),
-            h('div', { style: { marginBottom: missingInfo.length > 0 || nextSteps.length > 0 ? 8 : 0 } },
-              sectionTitle('反证 / 不一致的线索'),
-              contradicting.length > 0 ? contradicting.map((ref, index) => evidenceRow(ref, 'contradict', index)) : h('div', { style: DS.tiny }, '结果中未列出相反证据。')),
-            missingInfo.length > 0 ? h('div', { style: { marginBottom: 8 } }, sectionTitle('还缺少的信息'), bulletList(missingInfo)) : null,
-            nextSteps.length > 0 ? h('div', { style: { marginBottom: 8 } }, sectionTitle('建议下一步'), h('div', null, stepRows)) : null,
-            cannotMiss.length > 0 ? h('div', { style: { marginBottom: 8, border: '1px solid ' + deepWithAlpha(C.warn, 30), background: deepWithAlpha(C.warn, 6), borderRadius: 8, padding: '7px 9px' } },
-              h('div', { style: { fontSize: 11, fontWeight: 650, color: C.warn, marginBottom: 2 } }, '需要医生留意排除的情况（不能漏掉）'),
-              bulletList(cannotMiss)) : null,
-            whenToSeekCare.length > 0 ? h('div', { style: { border: '1px solid ' + careColor, background: deepWithAlpha(careColor, 7), borderRadius: 8, padding: '7px 9px' } },
-              h('div', { style: { fontSize: 11, fontWeight: 650, color: C.text, marginBottom: 2 } }, '何时需要就医'),
-              bulletList(whenToSeekCare)) : null) : null))
-    }
-
-    function DeepHypothesesSection(props) {
-      const ctx = props && props.ctx ? props.ctx : null
-      if (!ctx) return null
-      const all = ctx.hypotheses
-      const activeGroup = props.groupFilter && DEEP_URGENCY.some((group) => group.key === props.groupFilter) ? props.groupFilter : ''
-      const filtered = activeGroup ? all.filter((hypothesis) => deepUrgencyInfo(hypothesis.urgency).key === activeGroup) : all
-      const groupInfo = activeGroup ? deepUrgencyInfo(activeGroup) : null
-      return h('div', { id: 'hm-deep-hypotheses', style: DS.card },
-        h('div', { style: DS.headRow },
-          h('div', { style: DS.cardTitle },
-            h(DeepIcon, { name: 'alert', size: 15, style: { color: C.brand } }),
-            '可能的问题（风险假设）',
-            h('span', { style: DS.cardSub }, all.length + ' 条 · 按紧急度排序 · 只读，不修改快速假设')),
-          activeGroup ? h('div', { style: DS.wrap },
-            h(Chip, { tone: groupInfo.tone }, '仅看：' + groupInfo.label + '（' + filtered.length + '）'),
-            h(Button, { small: true, onClick: props.onClearGroup }, '清除筛选')) : null),
-        all.length === 0
-          ? h('div', { style: { fontSize: 13, marginBottom: 6 } }, '本次深度结果没有列出风险假设方向。')
-          : filtered.length === 0
-            ? h('div', { style: DS.tiny }, '当前筛选下没有对应紧急度的风险假设。')
-            : filtered.map((hypothesis, index) => h(DeepHypothesisCard, {
-              key: String(props.viewId || 'view') + ':' + hypothesis.__key,
-              hypothesis, hid: hypothesis.__hid, viewId: props.viewId, ctx,
-              defaultExpanded: index === 0,
-              onSelectEvidence: props.onSelectEvidence,
-            })),
-        h('div', { style: { color: C.sub, fontSize: 11, marginTop: 8, lineHeight: 1.65 } },
-          '以上「可能的问题」是风险假设，不是诊断，也不代表一定存在某种疾病；请以医生面诊和检查结果为准。深度结果不会改动快速通道里的假设状态或反馈。'))
-    }
-
     function DeepAdviceSections(props) {
       const ctx = props && props.ctx ? props.ctx : null
       if (!ctx) return null
@@ -5147,7 +5280,6 @@ window.__ModuleLoader__.load({
       const [historyError, setHistoryError] = useState('')
       const [mapFilter, setMapFilter] = useState('all')
       const [mapMode, setMapMode] = useState('graph')
-      const [groupFilter, setGroupFilter] = useState('')
       const [selectedEvidenceId, setSelectedEvidenceId] = useState(null)
       const [selectedConclusionId, setSelectedConclusionId] = useState(null)
       const [showExisting, setShowExisting] = useState(false)
@@ -5233,20 +5365,6 @@ window.__ModuleLoader__.load({
         setSelectedEvidenceId(evidenceId || null)
       }
       const selectEvidenceFromDetail = (id) => selectEvidence(id, { scroll: true })
-      const clearGroup = () => setGroupFilter('')
-      const toggleGroup = (key) => {
-        const next = groupFilter === key ? '' : key
-        setGroupFilter(next)
-        if (next && typeof window !== 'undefined') {
-          window.setTimeout(() => {
-            if (typeof document === 'undefined') return
-            const node = document.getElementById('hm-deep-hypotheses')
-            if (node && typeof node.scrollIntoView === 'function') {
-              try { node.scrollIntoView({ behavior: deepReducedMotion() ? 'auto' : 'smooth', block: 'start' }) } catch {}
-            }
-          }, 40)
-        }
-      }
       const startNew = () => {
         setSelectedAnalysis(null)
         if (typeof props.onStartNew === 'function') props.onStartNew()
@@ -5254,7 +5372,6 @@ window.__ModuleLoader__.load({
       const rerun = (focus, target) => {
         setSelectedAnalysis(null)
         setMapFilter('all')
-        setGroupFilter('')
         setSelectedEvidenceId(null)
         setSelectedConclusionId(null)
         if (typeof props.onRerun === 'function') props.onRerun(focus || 'all', deepNormalizeTarget(target))
@@ -5264,13 +5381,13 @@ window.__ModuleLoader__.load({
         if (!summary || !summary.id) return
         if (activeView && summary.id === activeView.id) {
           setSelectedAnalysis(null)
-          setMapFilter('all'); setGroupFilter(''); setSelectedEvidenceId(null); setSelectedConclusionId(null)
+          setMapFilter('all'); setSelectedEvidenceId(null); setSelectedConclusionId(null)
           closeHistory()
           return
         }
         if (latestView && summary.id === latestView.id) {
           setSelectedAnalysis(activeView && activeView.id !== latestView.id ? latestView : null)
-          setMapFilter('all'); setGroupFilter(''); setSelectedEvidenceId(null); setSelectedConclusionId(null)
+          setMapFilter('all'); setSelectedEvidenceId(null); setSelectedConclusionId(null)
           closeHistory()
           return
         }
@@ -5287,7 +5404,7 @@ window.__ModuleLoader__.load({
           const analysis = data && data.analysis
           if (!analysis || !analysis.id) throw new Error('未返回有效的分析内容')
           setSelectedAnalysis(analysis)
-          setMapFilter('all'); setGroupFilter(''); setSelectedEvidenceId(null); setSelectedConclusionId(null)
+          setMapFilter('all'); setSelectedEvidenceId(null); setSelectedConclusionId(null)
           closeHistory()
         } catch (failure) {
           if (!aliveRef.current) return
@@ -5403,7 +5520,11 @@ window.__ModuleLoader__.load({
           head(meta, actions),
           staleBanner,
           result && ctx ? h(React.Fragment, null,
-            h(DeepSummaryCard, { view, result, groupFilter, onToggleGroup: toggleGroup, onClearGroup: clearGroup }),
+            h(DeepSummaryCard, { view, result }),
+            h('div', {
+              role: 'note',
+              style: { fontSize: 12, color: C.sub, lineHeight: 1.65, margin: '0 0 12px', padding: '7px 10px', border: `1px solid ${C.border}`, borderRadius: 8, background: C.layer },
+            }, '本次复核的线索已并入「健康线索」，健康建议仍在本页查看。'),
             h(DeepEvidenceMap, {
               key: 'map-' + view.id, ctx, viewId: view.id, filter: mapFilter, onFilterChange: setMapFilter,
               mode: mapMode, onModeChange: setMapMode, narrow, stack,
@@ -5411,12 +5532,8 @@ window.__ModuleLoader__.load({
               onOpenSource: props.onOpenSource,
             }),
             h('div', { style: { display: 'grid', gridTemplateColumns: stack ? 'minmax(0, 1fr)' : 'minmax(0, 1.12fr) minmax(0, 0.88fr)', gap: 14, alignItems: 'start', marginBottom: 14 } },
-              h(DeepTimelineStrip, { ctx, selectedEvidenceId, onSelectEvidence: selectEvidenceFromDetail }),
+            h(DeepTimelineStrip, { ctx, selectedEvidenceId, onSelectEvidence: selectEvidenceFromDetail }),
               h(DeepSystemMatrix, { ctx })),
-            h(DeepHypothesesSection, {
-              ctx, groupFilter, onClearGroup: clearGroup, viewId: view.id,
-              selectedEvidenceId, onSelectEvidence: selectEvidenceFromDetail,
-            }),
             h(DeepAdviceSections, { ctx, twoUp: width >= 760, onSelectEvidence: selectEvidenceFromDetail }),
             h(DeepTraceAccordion, { key: 'trace-' + view.id, view })) : missingResult)
       } else {
@@ -6323,7 +6440,7 @@ window.__ModuleLoader__.load({
         ['comparison', '指标对比'],
         ['meals', '饮食记忆'],
         ['memory', '长期记忆'],
-        ['hypotheses', '可能的问题'],
+        ['hypotheses', '健康线索'],
         ['history', '历史记录'],
         ['advice', '健康建议'],
         ['deep', '深度分析'],

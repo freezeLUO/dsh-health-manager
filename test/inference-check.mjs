@@ -180,247 +180,36 @@ async function waitUntil(fn, timeoutMs = 3000) {
   return false
 }
 
-async function testEngine() {
-  console.log('background inference engine')
-  const root = await mkdtemp(join(tmpdir(), 'dsh-health-inference-'))
-  try {
-    const store = new HealthStore(root)
-    await store.init()
-    const alice = await store.createPerson({ name: '推断甲', sex: 'female', birthDate: '1988-03-02', heightCm: 162 })
-    const bob = await store.createPerson({ name: '推断乙', sex: 'male', birthDate: '1985-06-01', heightCm: 175 })
-    const memory = new HealthMemory({ store })
-    const fatigue = await memory.addEvent(alice.id, { date: TODAY, text: '最近容易疲劳，面色苍白，月经量多。' })
-    const chest = await memory.addEvent(alice.id, { date: TODAY, text: '今天下午胸痛，出冷汗，喘不上气。' })
-    const { record } = await store.addRecord(alice.id, { kind: 'daily', date: TODAY, indicators: [{ name: '收缩压', value: 128, unit: 'mmHg' }], notes: '最近睡眠一般，每晚约 6 小时。', summary: '日常记录' })
-    const bobEvent = await memory.addEvent(bob.id, { date: TODAY, text: '乙成员记录：牙痛两天。' })
-
-    const advisor = makeAdvisor()
-    advisor.state.response = JSON.stringify({
-      summary: '目前记录提示需要关注贫血方向与胸部症状，建议尽快由医生评估。',
-      hypotheses: [
-        {
-          label: '缺铁性贫血可能',
-          urgency: 'see-doctor',
-          confidence: 'moderate',
-          summary: '容易疲劳、面色苍白且月经量多，提示需要排查缺铁性贫血。',
-          supporting: [{ eventId: fatigue.id, quote: '容易疲劳' }, { eventId: 'm_fabricated_000', quote: '编造的证据' }],
-          contradicting: [{ eventId: record.id, quote: '睡眠一般' }],
-          missingInfo: ['血常规、铁蛋白', '月经量增多的持续时间'],
-          nextSteps: [{ type: 'test', text: '查血常规、铁蛋白', timeframe: '1-2 周内' }, { type: 'doctor', text: '如头晕加重请就诊' }],
-          cannotMiss: ['活动性出血导致的贫血'],
-          whenToSeekCare: ['晕厥、活动后气促或黑便时立即就医'],
-        },
-        {
-          label: '需排除的胸部急症',
-          urgency: 'urgent',
-          confidence: 'moderate',
-          summary: '有胸痛和冷汗记录，需要医生尽快评估。',
-          supporting: [{ eventId: chest.id, quote: '胸痛，出冷汗' }, { eventId: record.id, quote: '睡眠一般' }],
-          contradicting: [],
-          missingInfo: ['胸痛持续时间', '是否放射到手臂或下颌'],
-          nextSteps: [{ type: 'doctor', text: '尽快就医评估胸痛', timeframe: '今天/尽快' }],
-          cannotMiss: ['急性冠脉综合征、肺栓塞等'],
-          whenToSeekCare: ['胸痛持续不缓解、呼吸困难、晕厥时立即拨打 120'],
-        },
-        {
-          label: '只有伪造证据的假设',
-          urgency: 'self-monitor',
-          confidence: 'low',
-          summary: '这条应被丢弃，因为只引用了不存在的证据。',
-          supporting: [{ eventId: 'm_does_not_exist', quote: '不存在' }],
-          contradicting: [],
-          missingInfo: [],
-          nextSteps: [],
-          cannotMiss: [],
-          whenToSeekCare: [],
-        },
-        {
-          label: '确诊糖尿病',
-          urgency: 'see-doctor',
-          confidence: 'high',
-          summary: '不允许使用确诊措辞。',
-          supporting: [{ eventId: fatigue.id, quote: '容易疲劳' }],
-        },
-      ],
-      questions: ['最近月经量是否比平时明显增多？', '胸痛是否已经缓解？'],
-    })
-    const config = () => ({ memory: { hypothesisDebounceMs: 30, maxAutoHypotheses: 5 } })
-    const inference = new HealthInference({ store, memory, advisor, config })
-    const session = { inference, memory, store, alice, bob, fatigue, chest, record, bobEvent }
-
-    const initial = await inference.getState(alice.id)
-    check('initial state is idle with no hypotheses', initial.analysis.status === 'idle' && initial.hypotheses.length === 0)
-    check('initial state already exposes deterministic alerts', initial.alerts.some((alert) => alert.ruleId === 'chest-pain' && alert.severity === 'emergency'))
-    check('other member has no alerts from Alice', (await inference.getState(bob.id)).alerts.every((alert) => alert.ruleId !== 'chest-pain'))
-
-    const pendingState = await inference.schedule(alice.id)
-    check('schedule exposes pending immediately', pendingState.analysis.status === 'pending')
-    const done = await waitUntil(async () => (await inference.getState(alice.id)).analysis.status === 'done')
-    check('background schedule finishes as done', done)
-    const first = await inference.getState(alice.id)
-    check('stub model was called once', advisor.state.calls.length === 1)
-    check('background model call carries a session id', advisor.state.calls[0].sessionId === `health-manager:${alice.id}:hypotheses`)
-    check('background model call reserves room for reasoning plus full JSON', advisor.state.calls[0].maxTokens === 12000, String(advisor.state.calls[0].maxTokens))
-    check('prompt names member, evidence ids and alert', advisor.state.calls[0].user.includes(fatigue.id) && advisor.state.calls[0].user.includes(record.id) && advisor.state.calls[0].user.includes('胸痛'))
-    check('prompt is de-identified (no real member name)', !advisor.state.calls[0].user.includes(alice.name) && advisor.state.calls[0].user.includes('匿名成员'))
-    check('prompt includes safety system instructions', advisor.state.calls[0].system.includes('不是医生') && advisor.state.calls[0].system.includes('不得编造'))
-    check('only two valid hypotheses remain', first.hypotheses.length === 2)
-    check('fabricated-only hypothesis dropped', !first.hypotheses.some((item) => item.label.includes('伪造')))
-    check('diagnosis wording label rejected', !first.hypotheses.some((item) => item.label.includes('确诊')))
-    check('valid hypothesis has evidence objects with dates', first.hypotheses[0].supporting.every((item) => typeof item.id === 'string' && item.id.length > 0 && item.date === TODAY && ['memory', 'record'].includes(item.kind) && item.label))
-    check('invalid evidence id is dropped from supporting', first.hypotheses.every((item) => !item.supporting.some((ev) => ev.id === 'm_fabricated_000')))
-    check('valid record evidence is resolved', first.hypotheses.some((item) => item.supporting.some((ev) => ev.id === record.id && ev.kind === 'record')))
-    check('verified quote is kept', first.hypotheses.some((item) => item.supporting.some((ev) => ev.quote === '容易疲劳')))
-    check('hypotheses sorted urgent/see-doctor before others', (() => { const ranks = { emergency: 0, urgent: 1, 'see-doctor': 2, 'self-monitor': 3, insufficient: 4 }; return first.hypotheses.every((item, index, list) => index === 0 || (ranks[list[index - 1].urgency] ?? 9) <= (ranks[item.urgency] ?? 9)) })())
-    check('summary and questions persisted', first.summary.includes('贫血') && first.questions.length === 2)
-    check('model name recorded from advisor', first.analysis.model === 'stub/stub')
-
-    const label = first.hypotheses.find((item) => item.label === '缺铁性贫血可能')
-    const helpful = await inference.feedback(alice.id, label.id, 'helpful')
-    const updatedLabel = helpful.hypotheses.find((item) => item.id === label.id)
-    check('feedback updates status and value', updatedLabel.status === 'supported' && updatedLabel.feedback === 'helpful')
-    check('feedback persists in hypotheses.json', JSON.parse(await readFile(join(memory.memoryDir(alice.id), 'hypotheses.json'), 'utf8')).hypotheses.some((item) => item.id === label.id && item.status === 'supported'))
-    let invalidFeedback = false
-    try { await inference.feedback(alice.id, label.id, 'unknown-value') } catch { invalidFeedback = true }
-    check('unknown feedback rejected', invalidFeedback)
-    let missingFeedback = false
-    try { await inference.feedback(alice.id, 'h_missing', 'helpful') } catch { missingFeedback = true }
-    check('feedback for unknown hypothesis rejected', missingFeedback)
-
-    await inference.schedule(alice.id)
-    await sleep(120)
-    check('unchanged evidence does not call the model again', advisor.state.calls.length === 1)
-
-    await memory.addEvent(alice.id, { date: TODAY, text: '医生说上次血常规提示血红蛋白偏低，建议复查铁蛋白。' })
-    const pendingAfterNew = await inference.schedule(alice.id)
-    check('new event schedules a new analysis', pendingAfterNew.analysis.status === 'pending' || pendingAfterNew.analysis.status === 'running')
-    const doneAgain = await waitUntil(async () => (await inference.getState(alice.id)).analysis.status === 'done', 4000)
-    const afterSecond = await inference.getState(alice.id)
-    check('second background run finishes', doneAgain && advisor.state.calls.length === 2)
-    check('feedback status survives re-analysis', afterSecond.hypotheses.find((item) => item.id === label.id)?.status === 'supported')
-    check('second prompt includes the new doctor note', advisor.state.calls[1].user.includes('血红蛋白偏低'))
-
-    const refreshed = await inference.refresh(alice.id, { force: true })
-    check('refresh forces and resolves a run', refreshed.analysis.status === 'done' && advisor.state.calls.length === 3)
-
-    advisor.state.fail = true
-    const failed = await inference.refresh(alice.id, { force: true })
-    check('model failure becomes analysis error', failed.analysis.status === 'error' && /风险评估暂时失败/.test(failed.analysis.error || ''))
-    check('model failure keeps previous hypotheses', failed.hypotheses.length === 2 && failed.hypotheses.some((item) => item.id === label.id))
-    check('model failure still returns deterministic alerts', failed.alerts.some((alert) => alert.ruleId === 'chest-pain'))
-    advisor.state.fail = false
-
-    advisor.state.response = 'not a json object'
-    const invalidModel = await inference.refresh(alice.id, { force: true })
-    check('invalid model JSON becomes analysis error', invalidModel.analysis.status === 'error')
-    check('invalid model JSON keeps previous hypotheses', invalidModel.hypotheses.length === 2)
-    advisor.state.response = JSON.stringify({ summary: '已恢复', hypotheses: [], questions: [] })
-    const recovered = await inference.refresh(alice.id, { force: true })
-    check('recovered run with empty hypotheses clears them', recovered.analysis.status === 'done' && recovered.hypotheses.length === 0)
-
-    await memory.addEvent(alice.id, { date: TODAY, text: '今天又胸痛，出冷汗。' })
-    const staleTimer = await inference.schedule(alice.id)
-    check('scheduled pending is visible before dispose', staleTimer.analysis.status === 'pending' || staleTimer.analysis.status === 'running')
-    const callsBeforeDispose = advisor.state.calls.length
-    inference.dispose()
-    await sleep(80)
-    check('dispose cancels a pending timer', advisor.state.calls.length === callsBeforeDispose)
-
-    // A fresh instance must turn a stale persisted pending state into an error.
-    await writeFile(join(memory.memoryDir(alice.id), 'hypotheses.json'), JSON.stringify({
-      version: 1, personId: alice.id, updatedAt: localTimestamp(), evidenceHash: '', analysis: { status: 'pending', updatedAt: localTimestamp(), startedAt: null, error: null, model: null }, summary: '', questions: [], hypotheses: [],
-    }), 'utf8')
-    const fresh = new HealthInference({ store, memory, advisor, config })
-    const stale = await fresh.getState(alice.id)
-    check('stale pending state from a previous process becomes an error', stale.analysis.status === 'error' && /中断/.test(stale.analysis.error || ''))
-    fresh.dispose()
-
-    // Inference can be disabled without disabling deterministic alerts.
-    const disabledAdvisor = makeAdvisor()
-    const disabled = new HealthInference({ store, memory, advisor: disabledAdvisor, config: () => ({ memory: { inference: false } }) })
-    const disabledState = await disabled.schedule(alice.id)
-    check('disabled inference does not call the model', disabledAdvisor.state.calls.length === 0 && disabledState.analysis.status === 'idle')
-    check('disabled inference still exposes alerts', disabledState.alerts.some((alert) => alert.ruleId === 'chest-pain'))
-    disabled.dispose()
-
-    // Cross-member isolation: Bob's prompt must never contain Alice's events.
-    advisor.state.calls.length = 0
-    advisor.state.response = JSON.stringify({
-      summary: '仅基于乙的记录',
-      hypotheses: [{ label: '牙痛原因待查', urgency: 'see-doctor', confidence: 'low', summary: '记录提到牙痛。', supporting: [{ eventId: bobEvent.id, quote: '牙痛' }], contradicting: [], missingInfo: [], nextSteps: [], cannotMiss: [], whenToSeekCare: [] }],
-      questions: [],
-    })
-    const bobInference = new HealthInference({ store, memory, advisor, config })
-    await bobInference.refresh(bob.id, { force: true })
-    check('Bob prompt contains only Bob evidence', advisor.state.calls[0].user.includes(bobEvent.id) && !advisor.state.calls[0].user.includes(fatigue.id) && !advisor.state.calls[0].user.includes(chest.id))
-    const bobState = await bobInference.getState(bob.id)
-    check('Bob hypotheses only cite Bob evidence', bobState.hypotheses.every((item) => item.supporting.every((ev) => ev.id === bobEvent.id)))
-    check('Alice hypotheses are unaffected by Bob', (await bobInference.getState(alice.id)).hypotheses.every((item) => item.supporting.every((ev) => ev.id !== bobEvent.id)))
-    bobInference.dispose()
-
-    // Evidence pool must be scoped: Alice's model cannot cite Bob's event.
-    advisor.state.calls.length = 0
-    advisor.state.response = JSON.stringify({
-      summary: '伪造跨成员',
-      hypotheses: [{ label: '跨成员引用应被丢弃', urgency: 'self-monitor', confidence: 'low', summary: 'x', supporting: [{ eventId: bobEvent.id, quote: '牙痛' }] }],
-      questions: [],
-    })
-    const aliceAgain = new HealthInference({ store, memory, advisor, config })
-    const crossState = await aliceAgain.refresh(alice.id, { force: true })
-    check('cross-member evidence id is discarded', crossState.hypotheses.length === 0)
-    aliceAgain.dispose()
-
-    // Direct event deletion should be reflected in alerts on the next read.
-    for (const item of await memory.activeEvents(alice.id)) await memory.deleteEvent(alice.id, item.id)
-    const cleared = await fresh.getState(alice.id)
-    check('deleting all events clears alerts', cleared.alerts.length === 0)
-
-    // Prompt evidence must use the most recent records, not the oldest stored ones.
-    const carol = await store.createPerson({ name: '推断丙', sex: 'unknown' })
-    for (let index = 1; index <= 15; index += 1) {
-      const day = String(index).padStart(2, '0')
-      await store.addRecord(carol.id, { kind: 'daily', date: `2026-11-${day}`, summary: `排序测试 ${index}`, notes: `排序测试记录 ${index}` })
-    }
-    const carolRecords = await store.listRecords(carol.id)
-    check('listRecords keeps oldest-first order', carolRecords.length === 15 && carolRecords.every((item, index) => index === 0 || String(carolRecords[index - 1].date) <= String(item.date)))
-    const orderPrompt = inference.buildEvidencePrompt(carol, [], carolRecords, [], {})
-    const promptRecordIds = [...orderPrompt.allowed.keys()]
-    const newestTwelve = carolRecords.slice(-12).map((item) => item.id).reverse()
-    check('prompt includes the newest 12 records and excludes older ones', promptRecordIds.length === 12 && newestTwelve.every((id) => promptRecordIds.includes(id)) && !promptRecordIds.includes(carolRecords[0].id))
-    check('prompt lists records from newest to oldest', promptRecordIds.join(',') === newestTwelve.join(','))
-
-    // Gateway routes (e.g. opencode-go) require a session-routing header.
-    // HealthAdvisor must forward an explicit sessionId, or synthesize a
-    // non-empty fallback for UI/tool calls that have no caller session.
-    const streamCalls = []
-    const llmStub = {
-      async resolveModelInfo() { return { id: 'stub', name: 'stub', inputModalities: ['text', 'image'] } },
-      stream(options) {
-        streamCalls.push(options)
-        return (async function* () {
-          yield { type: 'text-delta', index: 0, text: '{"ok":true}' }
-          yield { type: 'finish', reason: { kind: 'stop' } }
-        })()
-      },
-    }
-    const realAdvisor = new HealthAdvisor({
-      getLlm: () => llmStub,
-      getDefaultModel: () => ({ currentSelection: () => ({ provider: 'opencode-go', model: 'deepseek-v4.1-flash' }) }),
-      timeoutMs: () => 5000,
-      modelOverride: () => ({ provider: '', model: '' }),
-    })
-    const explicit = await realAdvisor.complete({ system: 's', user: 'u', sessionId: 'health-manager:p_test:hypotheses' })
-    check('HealthAdvisor passes explicit sessionId to llm.stream', explicit === '{"ok":true}' && streamCalls[0]?.sessionId === 'health-manager:p_test:hypotheses')
-    await realAdvisor.complete({ system: 's', user: 'u' })
-    check('HealthAdvisor synthesizes a sessionId when caller omits one', typeof streamCalls[1]?.sessionId === 'string' && streamCalls[1].sessionId.startsWith('health-manager:'))
-  } finally {
-    await rm(root, { recursive: true, force: true })
+async function testGatewaySession() {
+  // Gateway routes (e.g. opencode-go) require a session-routing header.
+  // HealthAdvisor must forward an explicit sessionId, or synthesize a
+  // non-empty fallback for UI/tool calls that have no caller session.
+  const streamCalls = []
+  const llmStub = {
+    async resolveModelInfo() { return { id: 'stub', name: 'stub', inputModalities: ['text', 'image'] } },
+    stream(options) {
+      streamCalls.push(options)
+      return (async function* () {
+        yield { type: 'text-delta', index: 0, text: '{"ok":true}' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      })()
+    },
   }
+  const realAdvisor = new HealthAdvisor({
+    getLlm: () => llmStub,
+    getDefaultModel: () => ({ currentSelection: () => ({ provider: 'opencode-go', model: 'deepseek-v4.1-flash' }) }),
+    timeoutMs: () => 5000,
+    modelOverride: () => ({ provider: '', model: '' }),
+  })
+  const explicit = await realAdvisor.complete({ system: 's', user: 'u', sessionId: 'health-manager:p_test:hypotheses' })
+  check('HealthAdvisor passes explicit sessionId to llm.stream', explicit === '{"ok":true}' && streamCalls[0]?.sessionId === 'health-manager:p_test:hypotheses')
+  await realAdvisor.complete({ system: 's', user: 'u' })
+  check('HealthAdvisor synthesizes a sessionId when caller omits one', typeof streamCalls[1]?.sessionId === 'string' && streamCalls[1].sessionId.startsWith('health-manager:'))
 }
 
 try {
   testRules()
-  await testEngine()
+  await testGatewaySession()
 } catch (error) {
   failures.push('unexpected error')
   console.error(error)

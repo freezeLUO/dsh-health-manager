@@ -17,7 +17,7 @@
       sttProvider: ''           # 留空跟随 DSH 语音设置的 provider（本地 SenseVoice 或云端）
       sttLanguage: 'zh'
       hypothesisDebounceMs: 1500
-      maxAutoHypotheses: 5
+      maxAutoHypotheses: 3
     deepAnalysis:
       enabled: true             # 是否启用「深度分析（Agent 模式）」；仅用户手动触发才调用模型
       provider: ''              # 留空跟随当前默认模型（或顶层 provider/model 覆盖）
@@ -60,7 +60,7 @@
 | `sttProvider` | 空（跟随 DSH 语音设置） | 语音转写 provider，本地 SenseVoice 或云端取决于你的 DSH 配置。 |
 | `sttLanguage` | `zh` | 语音转写语言。 |
 | `hypothesisDebounceMs` | `1500` | 新记录/新体检后合并评估的防抖时间（毫秒）。 |
-| `maxAutoHypotheses` | `5` | 最多同时展示的自动风险假设条数。 |
+| `maxAutoHypotheses` | `3` | 最多同时展示的活跃健康线索条数（1–5）；证据不足的候选留在内部观察池，不展示。 |
 
 - 未启用 DSH 语音服务（Voice input）时，录音/音频上传会提示无法转写；仍可手动输入文字。
 - 文本/附件默认只保存在本机 `dataDir`；识别、语音转写和风险假设会调用当前 DSH 已配置的模型与语音服务（可能为云端，取决于你的 DSH 设置），只发送本次所需内容/相关记忆片段。

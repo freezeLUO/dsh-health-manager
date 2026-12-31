@@ -1311,6 +1311,23 @@ export class HealthDeepAnalysis {
           } catch {}
         })
       }
+      // Deep hypotheses feed the same clue pool as the background engine. The
+      // Agent stays read-only; only the manager commits validated results, and
+      // importExternalClues never overrides a user's dismissal.
+      if (!skipPersist && outcome.status === 'done' && outcome.result !== null
+        && this.inference !== undefined && this.inference !== null
+        && typeof this.inference.importExternalClues === 'function') {
+        const modelLabel = run.route !== undefined && run.route !== null
+          ? `${run.route.provider || ''}/${run.route.model || ''}`.replace(/^\/|\/$/g, '')
+          : ''
+        try {
+          await this.inference.importExternalClues(run.personId, outcome.result.hypotheses, {
+            source: 'deep',
+            ...(modelLabel.length > 0 ? { model: modelLabel } : {}),
+            analysisId: run.id,
+          })
+        } catch {}
+      }
     } catch {
       // Finalization must still release the active slot and wake waiters.
     } finally {

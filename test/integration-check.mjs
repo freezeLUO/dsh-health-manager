@@ -87,6 +87,10 @@ function stateShapeOk(state, { personId, events, total }) {
     && eq(state.categories.map((item) => item.key).sort(), [...CATEGORY_KEYS].sort())
     && Array.isArray(state.alerts)
     && Array.isArray(state.hypotheses)
+    && Array.isArray(state.clues)
+    && state.decisions !== null && typeof state.decisions === 'object' && !Array.isArray(state.decisions)
+    && Array.isArray(state.archive)
+    && typeof state.watchingCount === 'number'
     && state.analysis !== null && typeof state.analysis === 'object' && typeof state.analysis.status === 'string'
     && typeof state.summary === 'string'
     && Array.isArray(state.questions)

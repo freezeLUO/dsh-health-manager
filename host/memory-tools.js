@@ -41,6 +41,15 @@ function eventSummary(event) {
 
 /** Compact hypotheses state for model output (keeps evidence). */
 function compactState(state, limit = 5) {
+  const decisions = Object.values(state.decisions && typeof state.decisions === 'object' ? state.decisions : {})
+    .slice(0, 20)
+    .map((item) => ({
+      key: item.key,
+      value: item.value,
+      title: item.titleSnapshot || '',
+      ...(item.reason ? { reason: item.reason } : {}),
+      at: item.at || '',
+    }))
   return {
     analysis: state.analysis || { status: 'idle' },
     summary: state.summary || '',
@@ -54,7 +63,11 @@ function compactState(state, limit = 5) {
     })),
     hypotheses: (state.hypotheses || []).slice(0, limit).map((item) => ({
       id: item.id,
+      key: item.key,
       label: item.label,
+      title: item.title,
+      condition: item.condition,
+      priority: item.priority,
       urgency: item.urgency,
       confidence: item.confidence,
       status: item.status,
@@ -66,7 +79,11 @@ function compactState(state, limit = 5) {
       cannotMiss: item.cannotMiss || [],
       whenToSeekCare: item.whenToSeekCare || [],
       ...(item.feedback ? { feedback: item.feedback } : {}),
+      action: item.action,
+      redFlags: item.redFlags || item.whenToSeekCare || [],
     })),
+    decisions,
+    watchingCount: Number(state.watchingCount) || 0,
   }
 }
 
@@ -194,7 +211,7 @@ export function registerHealthMemoryTools(_ctx, tools, memory, inference) {
 
   definitions.push(defineTool({
     name: 'health_hypotheses',
-    description: '读取指定成员当前基于长期记忆推断出的“可能需要注意的健康方向/风险假设”、紧急提示、证据与缺失信息。设置为 refresh=true 会立即重新评估（需要数十秒）。这些只是健康管理参考，不是诊断。',
+    description: '读取指定成员当前基于长期记忆与健康记录推断出的隐藏健康线索（活跃线索 clues、legacy hypotheses、用户已驳回/已排除/已确认的决定 decisions、紧急提示与证据）。设置为 refresh=true 会立即重新评估（需要数十秒）。这些只是健康管理参考，不是诊断。',
     parameters: {
       personId: { type: 'string', description: '成员 id' },
       refresh: { type: 'boolean', description: '是否立即重新评估，默认 false 读取当前结果' },
@@ -211,18 +228,20 @@ export function registerHealthMemoryTools(_ctx, tools, memory, inference) {
 
   definitions.push(defineTool({
     name: 'health_hypotheses_feedback',
-    description: '记录用户或医生对一条健康风险假设的反馈：helpful（符合）、not-relevant（不太对）、doctor-confirmed（医生已确认）、ruled-out（已排除）。反馈会影响后续状态与提示。',
+    description: '记录用户或医生对一条健康线索的决定：dismissed/not-relevant（不像我的情况，不再主动提示）、ruled-out（已就医排除，永久静默）、confirmed/doctor-confirmed（医生已确认，移入按医嘱管理）、helpful（认可但继续关注）、restore（撤销决定并恢复该线索）。可按线索 id 或 key 提交，可附 reason。',
     parameters: {
       personId: { type: 'string', description: '成员 id' },
-      hypothesisId: { type: 'string', description: '假设 id（h_ 开头），来自 health_hypotheses' },
-      feedback: { type: 'string', enum: ['helpful', 'not-relevant', 'doctor-confirmed', 'ruled-out'], description: '反馈类型' },
+      hypothesisId: { type: 'string', description: '线索 id（h_ 开头）或稳定 key，来自 health_hypotheses' },
+      feedback: { type: 'string', enum: ['dismissed', 'not-relevant', 'ruled-out', 'confirmed', 'doctor-confirmed', 'helpful', 'restore'], description: '决定类型' },
+      reason: { type: 'string', description: '可选原因/备注，例如“2026-11 风湿科检查正常”' },
     },
     async execute(args) {
       const personId = requireText(args, 'personId')
       const hypothesisId = requireText(args, 'hypothesisId')
       const feedback = requireText(args, 'feedback')
       if (inference === undefined) throw new Error('当前插件未启用健康推断引擎')
-      const state = await inference.feedback(personId, hypothesisId, feedback)
+      const reason = typeof args?.reason === 'string' ? args.reason : undefined
+      const state = await inference.feedback(personId, hypothesisId, feedback, reason !== undefined ? { reason } : {})
       return compactState(state)
     },
   }))

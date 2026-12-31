@@ -31,9 +31,9 @@ A **local-first plugin** for managing your own and your family's health inside [
 | **Checkup report recognition** | Drag in or select PDFs, photos/screenshots (up to 6), or text files, or paste report text directly. The built-in PDFium renders every PDF page to an image at 120 DPI (documents longer than 20 pages are batched automatically, then deduplicated and merged); images are compressed and sent to the multimodal model. Recognition results first land in an editable confirmation table and are written to `health.json` **only after you confirm**. |
 | **Long-term health memory** | Records symptoms, medication, doctor's instructions, tests, lifestyle habits, and mood; supports text, file drag-and-drop (PDF/images/text), and in-browser recording or audio transcription (depending on the DSH voice configuration). The append-only `events.jsonl` keeps original text and original attachments, and entries can be browsed by timeline, keyword, category, or date, and edited or deleted. |
 | **Meal photo memory** | Upload food photos or add meals manually; recognition results first become an editable draft and are written to the meal timeline only after you confirm. Estimates calories and nutrients, offers 7/30/90-day summaries plus per-meal advice and weekly reviews, and runs local allergen screening against the diet profile. |
-| **Possible health concerns (real-time inference)** | After a new memory, daily record, or checkup record is added, local deterministic rules first screen for emergency signals, and then evidence-backed risk hypotheses are generated in the background from long-term memory: possible direction, urgency, confidence, supporting and counter-evidence, missing information, suggested next steps, and serious conditions to watch for. You can give feedback that affects later status. |
+| **Health clues (hidden health clues)** | After new data is saved, local deterministic rules first screen for emergency signals. In the background the plugin builds a longitudinal fact profile across the full history, proposes candidates from a catalog of hidden-condition patterns plus model review, and applies an independent evidence-verification pass. Only clues that pass the evidence gate (multiple independent clues across dates, or an objective abnormality plus a related symptom) are shown, as at most 3 compact cards: observed pattern, possible direction to investigate, a short reason, and one next step. Evidence, missing information, and red flags expand on demand. Each clue has a stable key: **Not like my situation / Ruled out after seeing a doctor / Confirmed by a doctor** decisions are stored separately and survive rewording; dismissed clues stay in a collapsed history until the user restores them. |
 | **Longevity Management advice** | Includes the 12 body systems and three-tier monitoring system of the Longevity Management framework. After each saved record, it pushes one assessment with system evaluation, risk alerts, diet, exercise, and additional monitoring advice. The indicator catalog covers routine checkup items as well as specialized indicators such as HOMA-IR, ApoB, Lp(a), hs-CRP, PWV, grip strength, gait speed, MoCA, and PHQ-9. |
-| **Deep analysis (Agent mode)** | Triggered by the user; in a separate DSH side session, the Agent performs multi-step read-only searches across records and long-term memory and, after strict validation, outputs independently stored risk hypotheses and advice, together with an evidence-to-conclusion graph, evidence timeline, 12-system matrix, and analysis process. See [Deep analysis](#deep-analysis-agent-mode). |
+| **Deep analysis (Agent mode)** | Triggered by the user; in a separate DSH side session, the Agent performs multi-step read-only searches across records and long-term memory and, after strict validation, returns advice and reviewed clues. Validated clue directions are merged into the same clue pool under **Health clues** by stable key (never overriding user decisions), so the deep page no longer duplicates a second hypothesis list. It also shows an evidence-to-conclusion graph, evidence timeline, 12-system matrix, and analysis process. See [Deep analysis](#deep-analysis-agent-mode). |
 | **Works in chat too** | Registers 16 `health_*` tools so the Agent can record or recall long-term memory, view risk hypotheses, read records and trends, and import and confirm checkup reports. See [Chat tools](#chat-tools) for the full list. |
 | **Extension interface** | Reserves the `memory.import` action for observation data import, making it easy to connect wearables or external data adapters in the future. Wristband app parsing and OAuth sync are not included today. |
 
@@ -66,10 +66,10 @@ A **local-first plugin** for managing your own and your family's health inside [
 
 ```sh
 # 1) Install from a GitHub tag (recommended; the local profile is desktop)
-dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.5.8'
+dsh plugin --profile desktop add 'git+ssh://git@github.com/freezeLUO/dsh-health-manager.git#v0.6.0'
 
 # Public repositories can also use the shorthand
-dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.5.8
+dsh plugin --profile desktop add github:freezeLUO/dsh-health-manager#v0.6.0
 ```
 
 From a local directory:
@@ -79,7 +79,7 @@ pnpm install   # install plugin dependencies (including the bundled PDF renderin
 dsh plugin --profile desktop add <absolute path to this directory>
 ```
 
-Replace `desktop` with your actual profile name (such as `web`). You can also install from a local directory in the plugin management panel of the DSH Web UI, or [download a Release](https://github.com/freezeLUO/dsh-health-manager/releases/latest) and install its `dsh-plugin-health-manager-0.5.8.tgz`. To uninstall:
+Replace `desktop` with your actual profile name (such as `web`). You can also install from a local directory in the plugin management panel of the DSH Web UI, or [download a Release](https://github.com/freezeLUO/dsh-health-manager/releases/latest) and install its `dsh-plugin-health-manager-0.6.0.tgz`. To uninstall:
 
 ```sh
 dsh plugin --profile desktop remove dsh-plugin-health-manager
@@ -91,8 +91,8 @@ dsh plugin --profile desktop remove dsh-plugin-health-manager
 
 1. Open **Health Manager** in the sidebar and click **Add** to create a member.
 2. Click **Upload checkup report** to upload a report; or record symptoms, medication, or doctor's instructions under **Long-term memory → Quick capture**; or enter weight, blood pressure, and other metrics via **Record daily data**.
-3. Review the recognized or entered results and confirm to save. The plugin generates Longevity Management advice for that entry and updates **Possible health concerns** in the background.
-4. When you need a more thorough review, click **Deep analysis** in **Possible health concerns** or **Health advice**, review the confirmation dialog, and start.
+3. Review the recognized or entered results and confirm to save. The plugin generates Longevity Management advice for that entry and updates **Health clues** in the background.
+4. When you need a more thorough review, click **Deep analysis** in **Health clues** or **Health advice**, review the confirmation dialog, and start.
 
 ## Configuration
 
@@ -126,23 +126,23 @@ For all options, defaults, valid ranges, and behavior, see **[docs/configuration
 > PDF rendering is handled by the bundled `@hyzyla/pdfium` (WebAssembly); no Poppler / Ghostscript installation is needed. Documents with more than 20 pages are recognized in automatic batches (up to 20 pages per batch, with 1 page of overlap between adjacent batches, then results are deduplicated and merged), so nothing is truncated by page count; reading fails only when the PDF is encrypted or corrupted, in which case the UI suggests using report screenshots or pasting text instead.
 > Model calls connect directly to the Harness `llm` service, and a single request is not retried automatically by the Agent; the plugin briefly retries transient failures such as rate limits, server errors, interrupted transfers, and empty responses on its own (up to 3 retries, at most 1 retry for timeouts). If it still fails, the UI shows the reason and you can click **Regenerate advice** later.
 
-### Long-term health memory and "Possible health concerns"
+### Long-term health memory and "Health clues"
 
 Open **Health Manager** in the sidebar and select a member:
 
 1. **Long-term memory → Quick capture**: Type an entry directly, such as "I had a headache this afternoon and took 1 ibuprofen tablet"; or select or drag in PDFs, photos of test results, or text files; or click **Voice record** and say a few sentences. Files and voice are automatically extracted or transcribed into text shown in the input box, which you can edit before clicking **Save to memory**.
 2. **Timeline**: View each memory by date, along with its category (symptom / medication / doctor / test / wearable / lifestyle / mood), tags, measured values, and original attachment links; supports keyword search, category and date filters, editing, and deletion.
-3. **Possible health concerns**: An assessment runs automatically after each new memory or health record (you can also click **Re-evaluate** manually). Emergency and urgent signals are shown at the top of every tab; other conclusions appear as **Possible direction** cards containing urgency, confidence, supporting and counter-evidence, missing information, suggested next steps, serious conditions to watch for, and when to seek care.
-4. **Feedback**: For each hypothesis you can click **Matches my situation**, **Not quite right**, **Doctor confirmed**, or **Ruled out**; feedback is retained and affects later status.
+3. **Health clues**: An assessment runs automatically after each new memory or health record (you can also click **Update clues** manually). Emergency and urgent alerts remain pinned at the top. At most 3 active clues are displayed as compact cards; expand **View evidence** for citations, counter-evidence, missing information, and red flags. Candidates that do not yet meet the evidence gate remain in an internal watching pool.
+4. **Dismiss and restore**: each clue's **Dismiss** menu offers **Not like my situation**, **Ruled out after seeing a doctor**, and **Confirmed by a doctor**. Decisions are stored by stable key; the model cannot bring the same direction back under a synonym, and only a manual **Restore** in the collapsed bottom section makes it active again.
 5. **Export**: The Long-term memory page can export Markdown; original attachments are kept in `memory/blobs/`.
 
 > Emergency rules are deterministic screening: they favor prompting you to seek care over missing a danger signal, and they cannot rule out disease. Risk hypotheses are generated by a model based on what you have recorded and may be incomplete or wrong; **they must be judged by a doctor**.
 
 ### Deep analysis (Agent mode)
 
-Quick results such as **Possible health concerns** and **Health advice** continue to update automatically and do not go through the Agent loop. Deep analysis is an enhanced review **triggered manually by the user**, located in the **Deep analysis** tab:
+Quick results such as **Health clues** and **Health advice** continue to update automatically and do not go through the Agent loop. Deep analysis is an enhanced review **triggered manually by the user**, located in the **Deep analysis** tab:
 
-1. Click `[✦ Deep analysis]` in **Possible health concerns** or **Health advice**, or click **Deep analysis (Agent mode)** when an escalation prompt appears (conflicting evidence, multiple urgent hypotheses, insufficient information while reviewable material is still available, etc.).
+1. Click `[✦ Deep analysis]` in **Health clues** or **Health advice**, or click **Deep analysis (Agent mode)** when an escalation prompt appears (conflicting evidence, multiple urgent hypotheses, insufficient information while reviewable material is still available, etc.).
 2. Review the member, analysis scope, current model, estimated duration (about 1–15 minutes, with multiple model calls), and the read-only/background notes in the confirmation dialog, then click **Start analysis**; you can also start from the empty state of the **Deep analysis** tab.
 3. While running you can see the evidence snapshot, current step/tool call, elapsed time, and safety limits; you can click **Stop analysis** at any time, or switch to other tabs or members or continue other conversations. The run continues in the background at low priority, and its result is kept when it finishes; when the step, tool-call, or time limit is reached, it stops automatically and gives the reason.
 4. When finished, view the separately stored result in the **Deep analysis** tab:
@@ -150,7 +150,7 @@ Quick results such as **Possible health concerns** and **Health advice** continu
    - **How evidence supports conclusions**: an evidence-to-conclusion graph (solid lines for support / dashed lines for counter-evidence / thin lines for advice citations) with a switchable list view; click an evidence item to see the original quote, source, and related conclusions;
    - **Evidence timeline**: the time distribution of material involved in this analysis (cited evidence is marked with an outer ring);
    - **Longevity system attention matrix**: attention / normal / insufficient data / not covered status for the 12 framework systems;
-   - **Possible health concerns and health advice**: read-only reviewed conclusions; each data-based advice item can be clicked to trace its citation back to the evidence;
+   - **Health advice**: read-only reviewed advice; each data-based advice item can be clicked to trace its citation back to the evidence. Reviewed clue directions are merged into the **Health clues** list, so this page no longer duplicates them;
    - **Analysis process**: model, steps, duration, separate session, and a summary of read-only tool calls (the model's internal chain of thought is not shown).
 5. Past analyses are kept in the **Analysis history** drawer (the most recent 10 per member by default); if source material changes after an analysis, it is marked **Outdated** and can be re-analyzed against the latest material in one click.
 
@@ -164,7 +164,7 @@ Quick results such as **Possible health concerns** and **Health advice** continu
 - **Enforced budget**: The DSH agent loop has no built-in step budget, so the plugin enforces limits through an `agent/pre-step` listener, tool counters, a wall-clock timer, and `agent.cancel()`. The default safety ceiling is **30 steps / 80 read-only tool calls / 30 minutes** (8,000 characters per tool output, 160,000 characters in total); a result that exceeds a limit is not saved as a valid conclusion. The prompt makes clear that these are guardrails, not targets; 3–8 steps are usually enough, and the model should not loop inefficiently just to use up the budget. Each model request defaults to `maxOutputTokens: 24000` and `reasoningEffort: low`, so a reasoning model's internal thinking does not exhaust the output budget before it can submit.
 - **Low-priority background pacing**: The first model step starts immediately after confirmation; subsequent steps pause for `stepPacingMs` (1.2 seconds) by default. If `ctx.agents.list()` shows other DSH Agents are running when the next step is about to start (foreground conversation, subagents, side sessions, etc.), deep analysis yields and waits until the foreground has been idle for `foregroundQuietMs` (1.5 seconds) before continuing; each step yields for at most `foregroundYieldMaxMs` (30 seconds) to avoid indefinite starvation. If the foreground stays busy, analysis still moves forward after waiting at most 30 seconds; when idle, there is no extra wait. During the wait, stop, cancel, and timeout are handled promptly in slices of about 200 ms, and waiting time counts toward the 30-minute wall clock. Setting `cooperateWithForeground: false` disables yielding, and `stepPacingMs: 0` disables the step pause. The frontend polls every 2 seconds while running (about every 6 seconds when the page is hidden); leaving the **Deep analysis** tab or switching members does not stop the background run.
 - **Strict validation**: The final result must be submitted through `submit_deep_analysis`; the server validates structure and length, diagnostic-style wording, whether evidence IDs exist in the snapshot, whether the quoted text matches, and whether data-based advice has evidence coverage. A failed validation lets the model correct itself within the remaining budget; if it still fails, the run is marked as failed and the reason is kept.
-- **Independent archive**: Results are stored in `<dataDir>/<personId>/deep-analysis/` and do not modify `health.json`, `advices`, `hypotheses.json`, or feedback state. Deleting a member cascades the deletion; deleting a record or memory that is cited or is the target cleans up the related deep analysis results, and the rest are automatically marked outdated.
+- **Read-only agent, manager-owned merge**: Results are stored in `<dataDir>/<personId>/deep-analysis/`; the Agent itself never writes. After a validated run, the manager merges its clue directions into `hypotheses.json` through the same stable-key pool, without overriding user decisions. Deleting a member cascades the deletion; deleting a record or memory that is cited or is the target cleans up the related deep analysis results, and the rest are automatically marked outdated.
 - **Separate sessions and privacy**: Each run creates an independent DSH side session (its `sessionId` starts with `deep_`), following DSH's session persistence policy; the result records the `sessionId` and a controlled `trace` (steps, tool names, parameter and result summaries, durations), without storing the model's chain of thought or full raw tool output. The confirmation dialog and this documentation note that the currently configured model will be called; depending on your DSH settings, that model may be cloud-hosted.
 
 ## Longevity Management framework
@@ -185,12 +185,13 @@ Default directory: `%USERPROFILE%\.dsh\health-manager` (change it via the plugin
     ├── deep-analysis/         ← separately stored deep analysis results (index.json + d_*.json)
     └── memory/                ← long-term health memory
         ├── events.jsonl       ← append-only source of truth (original text, tags, measured values, source; includes revision and deletion tombstones)
-        ├── hypotheses.json    ← risk hypotheses, alerts, and background analysis state (derived cache, rebuildable)
+        ├── hypotheses.json    ← clues, watching pool, user decisions, and analysis state (v2; contains non-rebuildable dismiss/ruled-out decisions — keep or back it up)
+        ├── hypotheses.json.v1.bak ← read-only backup of the old file before the first v2 upgrade
         ├── blobs/             ← original attachments: images, PDFs, text, WAV audio
         └── exports/           ← user exports (optional)
 ```
 
-Each record in `health.json` contains the date, checkup/daily type, indicators (with reference ranges and high/low status), number of abnormal items, and the Longevity systems involved; after each save, an entry with the risks and advice generated for that occasion is appended to `advices`. Long-term memory does not modify the existing `health.json`; `memory/events.jsonl` is the source of truth for memory, and the search index and `hypotheses.json` can both be rebuilt.
+Each record in `health.json` contains the date, checkup/daily type, indicators (with reference ranges and high/low status), number of abnormal items, and the Longevity systems involved; after each save, an entry with the risks and advice generated for that occasion is appended to `advices`. Long-term memory does not modify the existing `health.json`; `memory/events.jsonl` is the source of truth for memory, and the search index can be rebuilt. In `memory/hypotheses.json`, inferred clues can be recomputed from records, but user/doctor dismiss, ruled-out, and confirmed decisions cannot — back it up before deleting.
 
 ### Local-first and external calls
 
@@ -240,8 +241,8 @@ In a DSH conversation you can directly ask the Agent to call the following 16 `h
 | `health_memory_timeline` | View recent memories as a timeline |
 | `health_memory_update` | Correct the text, date, or category of a memory |
 | `health_memory_forget` | Delete a memory (only when the user explicitly asks) |
-| `health_hypotheses` | View current risk hypotheses/alerts; `refresh=true` re-evaluates immediately |
-| `health_hypotheses_feedback` | Record user or doctor feedback on a hypothesis (helpful / not-relevant / doctor-confirmed / ruled-out) |
+| `health_hypotheses` | View active clues (`clues`), legacy `hypotheses`, user `decisions`, and alerts; `refresh=true` re-evaluates immediately |
+| `health_hypotheses_feedback` | Record a user/doctor decision: dismissed / not-relevant, ruled-out, confirmed / doctor-confirmed, helpful, restore; accepts a clue id or stable key and an optional `reason` |
 
 ## Extension: wearable and external data interface
 
@@ -295,7 +296,8 @@ The latest local self-check (2026-12-31): all 17 checks above pass (on Windows, 
 
 | Version | Date | Highlights |
 |---|---|---|
-| **v0.5.8** | 2026-12-31 | Full-dataDir backup/restore CLI, 17-check test suite, CI package smoke check, and tag-driven release automation |
+| **v0.6.0** | 2026-12-31 | Redesigned "Possible health concerns" into "Health clues": longitudinal hidden-clue inference, two-stage evidence verification, watching pool, stable keys and dismiss/restore, compact cards, and one shared clue pool for deep analysis |
+| v0.5.8 | 2026-12-31 | Full-dataDir backup/restore CLI, 17-check test suite, CI package smoke check, and tag-driven release automation |
 | v0.5.7 | 2026-12-30 | Meal photo memory: photo-recognition drafts, editable confirmation, nutrition estimates and diet profile, per-meal advice and weekly review |
 | v0.5.6 | 2026-12-29 | Checkup recognition quality checks with source evidence, indicator trend comparison, follow-up to-dos, and visit summary export |
 | v0.5.5 | 2026-12-28 | DSH dark theme support: primary buttons, banners, dialogs, and focus states now use theme tokens |

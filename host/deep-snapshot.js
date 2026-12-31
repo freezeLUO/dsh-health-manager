@@ -230,6 +230,18 @@ function normalizeBaselineState(state) {
   const source = state !== null && typeof state === 'object' ? state : {}
   const analysis = source.analysis !== null && typeof source.analysis === 'object' ? source.analysis : {}
   const hypotheses = Array.isArray(source.hypotheses) ? source.hypotheses : []
+  const decisions = source.decisions !== null && typeof source.decisions === 'object' && !Array.isArray(source.decisions)
+    ? Object.values(source.decisions)
+      .filter((item) => item && typeof item === 'object')
+      .slice(0, 30)
+      .map((item) => ({
+        key: String(item.key ?? ''),
+        value: String(item.value ?? ''),
+        title: String(item.titleSnapshot ?? item.title ?? ''),
+        condition: String(item.conditionSnapshot ?? item.condition ?? ''),
+        ...(typeof item.reason === 'string' && item.reason.length > 0 ? { reason: item.reason.slice(0, 120) } : {}),
+      }))
+    : []
   return {
     analysis: {
       status: typeof analysis.status === 'string' ? analysis.status : 'idle',
@@ -240,6 +252,7 @@ function normalizeBaselineState(state) {
     },
     alerts: Array.isArray(source.alerts) ? source.alerts : [],
     hypotheses: hypotheses.slice(0, 12),
+    decisions,
     summary: typeof source.summary === 'string' ? source.summary : '',
     questions: Array.isArray(source.questions) ? source.questions.slice(0, 8) : [],
   }

@@ -212,13 +212,17 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
     const stats = await memory.stats(personId)
     const state = inference !== undefined
       ? await inference.getState(personId)
-      : { analysis: { status: 'idle' }, alerts: [], hypotheses: [], summary: '', questions: [] }
+      : { analysis: { status: 'idle' }, alerts: [], hypotheses: [], clues: [], decisions: {}, archive: [], watchingCount: 0, summary: '', questions: [] }
     return {
       personId,
       events: listed.events,
       stats,
       categories: Object.entries(CATEGORY_LABELS).map(([key, label]) => ({ key, label })),
       hypotheses: state.hypotheses || [],
+      clues: state.clues || state.hypotheses || [],
+      decisions: state.decisions || {},
+      archive: state.archive || [],
+      watchingCount: Number(state.watchingCount) || 0,
       alerts: state.alerts || [],
       analysis: state.analysis || { status: 'idle' },
       summary: state.summary || '',
@@ -900,11 +904,13 @@ export function createApiHandler({ store, advisor, config, memory, inference, ge
         return sendJson(res, 200, { ok: true, data: await memoryState(payload.personId) })
       }
       case 'hypotheses.feedback': {
-        if (typeof payload?.personId !== 'string' || typeof payload?.hypothesisId !== 'string' || typeof payload?.feedback !== 'string') {
+        const targetId = payload?.hypothesisId ?? payload?.clueId ?? payload?.key
+        if (typeof payload?.personId !== 'string' || typeof targetId !== 'string' || typeof payload?.feedback !== 'string') {
           throw Object.assign(new Error('缺少参数'), { statusCode: 400 })
         }
         if (inference === undefined) throw Object.assign(new Error('当前插件未启用健康推断引擎'), { statusCode: 500 })
-        await inference.feedback(payload.personId, payload.hypothesisId, payload.feedback)
+        const reason = typeof payload?.reason === 'string' ? payload.reason : undefined
+        await inference.feedback(payload.personId, targetId, payload.feedback, reason !== undefined ? { reason } : {})
         return sendJson(res, 200, { ok: true, data: await memoryState(payload.personId) })
       }
       case 'deepAnalysis.state': {

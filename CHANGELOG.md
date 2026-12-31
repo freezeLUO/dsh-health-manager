@@ -2,6 +2,15 @@
 
 本项目的显著变更记录在此。每个版本的完整发布说明、安装包与校验值见 [GitHub Releases](https://github.com/freezeLUO/dsh-health-manager/releases)；版本号遵循 [SemVer](https://semver.org/lang/zh-CN/)。
 
+## [0.6.0] – 2026-12-31
+
+- **「可能的问题」重做为「健康线索」**：从每次覆盖式生成的“风险报告卡片”改为持续积累的隐藏健康线索，并将用户可见名称统一为更正式、准确的「健康线索」。后台先从全量记录派生纵向画像（症状反复次数/跨度/性质、异常指标、已知诊断），由隐藏问题线索目录和模型提出候选，再经独立证据复核；只有跨日期多条线索或“客观异常 + 相关症状”达到门槛才展示，默认最多 3 条。证据不足的候选留在内部观察池。
+- **稳定身份与用户决定**：`hypotheses.json` 升级为 v2（`clues` / `watching` / `decisions` / `archive`），v1 自动迁移。推断结果与用户决定分开保存，评估期间提交的驳回不会被覆盖；已驳回/已就医排除/已确认按稳定 key 过滤，模型换用同义词也不能重新提出，只能手动恢复。
+- **界面精简**：卡片只显示观察到的模式、可能需要排查的方向、简短理由和一个下一步；证据、缺失信息、红旗症状折叠到「查看依据」。已有的驳回/排除/确认记录折叠在页面底部并可恢复；紧急规则预警继续独立置顶。
+- **深度分析合并**：深度分析验证后的假设按稳定 key 并入同一个线索库，且不覆盖用户决定；深度页面不再重复渲染第二套假设卡片，只保留健康建议与复核提示。
+- **推断与会话**：新增 `host/clue-catalog.js`、`host/clue-facts.js`；推断分“候选生成 + 证据复核”两次模型调用。`health_hypotheses` 工具返回新字段并保留旧字段兼容；`health_hypotheses_feedback` 支持 `dismissed` / `ruled-out` / `confirmed` / `restore` 与 `reason`。
+- **测试**：新增 `test/clue-inference-check.mjs`、`test/clue-lifecycle-check.mjs`，覆盖纵向目录触发、观察池转正、活跃上限、v1 迁移、并发反馈、深度合并、同义词抑制与证据失效。
+
 ## [0.5.8] – 2026-12-31
 
 - 整目录备份与恢复：新增 `pnpm backup` 与 `pnpm restore` 命令（`scripts/backup.mjs`、`scripts/restore.mjs`、`scripts/backup-lib.mjs`），备份整个 `dataDir`（成员 `health.json`、报告、长期记忆、饮食记录与照片等）为带清单的快照；支持自定义数据目录与备份目录（`--data-dir` / `--out`、`HEALTH_MANAGER_DATA_DIR` / `HEALTH_MANAGER_BACKUP_DIR`），恢复前校验快照并自动创建 `pre-restore` 备份，校验或恢复失败不改动现有数据。

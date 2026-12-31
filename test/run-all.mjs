@@ -20,6 +20,8 @@ const CHECKS = [
   'render-check.mjs',
   'memory-selftest.mjs',
   'inference-check.mjs',
+  'clue-inference-check.mjs',
+  'clue-lifecycle-check.mjs',
   'pdf-render-check.mjs',
   'extract-batch-check.mjs',
   'llm-retry-check.mjs',
